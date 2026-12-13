@@ -4,7 +4,7 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "game_internal.h"
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 #include "workstation.h"
 #endif
 
@@ -510,7 +510,7 @@ void Game::run()
 	porting::setPlayingNowNotification(true);
 #endif
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	// BlockyOS #26. Opt-in only for the local, unprivileged desktop game.
 	std::unique_ptr<Workstation> workstation;
 	if (simple_singleplayer_mode && server && server->getGameSpec()->id == "blockyos" &&
@@ -568,13 +568,13 @@ void Game::run()
 		// since it's invisible to the user. But it needs to be consistent.
 		updateCameraOffset();
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		if (workstation)
 			workstation->step(device->isWindowActive() && !isMenuActive() &&
 					!gui_chat_console->isOpen());
 #endif
 		processUserInput(dtime);
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		const bool typing = workstation && workstation->capturesInput();
 		if (typing)
 			m_first_loop_after_window_activation = true;
@@ -597,7 +597,7 @@ void Game::run()
 					cam_damp_lambda
 			);
 		}
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		if (typing) {
 			// Also suppress auto-forward, toggle keys and auto-jump.
 			PlayerControl idle;
@@ -620,7 +620,7 @@ void Game::run()
 		updateCamera(dtime);
 		updateSound(dtime);
 		processPlayerInteraction(dtime, m_game_ui->m_flags.show_hud);
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		if (workstation)
 			workstation->updateTarget(client, runData.pointed_old);
 		if (typing)

@@ -5,7 +5,7 @@
 // Copyright (C) 2017 numzero, Lobachevskiy Vitaliy <numzer0@yandex.ru>
 
 #include "plain.h"
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 #include "client/workstation.h"
 #endif
 #include "secondstage.h"
@@ -26,7 +26,7 @@ void Draw3D::run(PipelineContext &context)
 
 	context.device->getSceneManager()->drawAll();
 	context.device->getVideoDriver()->setTransform(video::ETS_WORLD, core::IdentityMatrix);
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	if (auto *station = dynamic_cast<Workstation *>(context.device->getEventReceiver()))
 		station->drawBlock(context.client->getCamera()->getOffset());
 #endif
@@ -64,7 +64,7 @@ void DrawHUD::run(PipelineContext &context)
 	}
 
 	context.device->getGUIEnvironment()->drawAll();
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	if (auto *station = dynamic_cast<Workstation *>(context.device->getEventReceiver()))
 		station->drawFocused();
 #endif
