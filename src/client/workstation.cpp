@@ -372,6 +372,10 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		state["pitch"] = player->getPitch();
 		state["targeted"] = targeted;
 		state["typing"] = mode == Mode::Typing;
+		if (texture) {
+			state["texture"].append(texture->getSize().Width);
+			state["texture"].append(texture->getSize().Height);
+		}
 		if (!fs::safeWriteToFile("/run/blockyos-rig/player.json", state.toStyledString()))
 			errorstream << "BLOCKYOS-RIG-HOOK: player state write failed" << std::endl;
 	}
