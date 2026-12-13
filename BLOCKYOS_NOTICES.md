@@ -28,6 +28,12 @@ The CMake, Xcode and Docker installs include this notice and license texts.
 The Docker and ARM64 checks use prometheus-cpp v1.3.0 for its bundled
 civetweb. Revisit the pin when both build environments supply civetweb.
 
+The 2026-12-12 changes to `src/CMakeLists.txt` and
+`src/client/workstation.cpp` add opt-in rig observations for #13.
+Both build and runtime switches default to off.
+The same day, #26 separated the startup and first-frame timeouts in
+`src/client/workstation.cpp` after measuring a slow software seat.
+
 ## Upstream base
 
 | | |

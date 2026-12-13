@@ -4,6 +4,10 @@
 #include "workstation.h"
 #include "client.h"
 #include "clientmap.h"
+#ifdef BLOCKYOS_RIG_STATE
+#include "filesys.h"
+#include "localplayer.h"
+#endif
 #include "inputhandler.h"
 #include "nodedef.h"
 #include "util/pointedthing.h"
@@ -278,6 +282,10 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return false;
 	if (type == "surface_created" && !surface) {
 		surface = id.asUInt();
+		// The first full frame can span many reads on a software seat.
+		// Give it its own bounded wait, without reviving a cancelled click.
+		if (mode == Mode::Starting)
+			deadline = Clock::now() + std::chrono::seconds(8);
 		return true;
 	}
 	if (surface != id.asUInt())
@@ -347,6 +355,31 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 			pointed.node_undersurface == anchor;
 	if (!visible)
 		leave();
+#ifdef BLOCKYOS_RIG_STATE
+	// Observations only. Never read commands, paths or arguments from the game.
+	static Clock::time_point next{};
+	if (ready && Clock::now() >= next && getenv("BLOCKYOS_RIG_STATE") &&
+			!strcmp(getenv("BLOCKYOS_RIG_STATE"), "1")) {
+		next = Clock::now() + std::chrono::milliseconds(100);
+		const LocalPlayer *player = client->getEnv().getLocalPlayer();
+		const auto pos = player->getPosition() / BS;
+		Json::Value state;
+		state["pid"] = getpid();
+		state["pos"].append(pos.X);
+		state["pos"].append(pos.Y);
+		state["pos"].append(pos.Z);
+		state["yaw"] = player->getYaw();
+		state["pitch"] = player->getPitch();
+		state["targeted"] = targeted;
+		state["typing"] = mode == Mode::Typing;
+		if (texture) {
+			state["texture"].append(texture->getSize().Width);
+			state["texture"].append(texture->getSize().Height);
+		}
+		if (!fs::safeWriteToFile("/run/blockyos-rig/player.json", state.toStyledString()))
+			errorstream << "BLOCKYOS-RIG-HOOK: player state write failed" << std::endl;
+	}
+#endif
 }
 
 void Workstation::drawBlock(v3s16 offset)
