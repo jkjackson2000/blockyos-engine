@@ -39,7 +39,8 @@ FROM dev AS builder
 
 COPY .git /usr/src/luanti/.git
 COPY CMakeLists.txt /usr/src/luanti/CMakeLists.txt
-COPY README.md /usr/src/luanti/README.md
+COPY README.md BLOCKYOS_NOTICES.md LICENSE.txt COPYING.LESSER /usr/src/luanti/
+COPY LICENSES /usr/src/luanti/LICENSES
 COPY minetest.conf.example /usr/src/luanti/minetest.conf.example
 COPY builtin /usr/src/luanti/builtin
 COPY cmake /usr/src/luanti/cmake
@@ -75,6 +76,7 @@ WORKDIR /var/lib/minetest
 
 COPY --from=builder /usr/local/share/luanti /usr/local/share/luanti
 COPY --from=builder /usr/local/bin/luantiserver /usr/local/bin/luantiserver
+COPY --from=builder /usr/local/share/doc/luanti /usr/local/share/doc/luanti
 COPY --from=builder /usr/local/share/doc/luanti/minetest.conf.example /etc/minetest/minetest.conf
 COPY --from=builder /usr/local/lib/libspatialindex* /usr/local/lib/
 COPY --from=builder /usr/local/lib/libluajit* /usr/local/lib/

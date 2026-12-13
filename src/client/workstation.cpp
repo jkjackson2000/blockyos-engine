@@ -138,6 +138,9 @@ void Workstation::leave()
 
 void Workstation::focus()
 {
+	// Starting foot and waiting for the seat are separate operations. A
+	// slow first frame must not consume the focus confirmation timeout.
+	deadline = Clock::now() + std::chrono::seconds(8);
 	mode = Mode::Pending;
 	sendMessage(R"({"type":"focus","surface":)" + std::to_string(surface) + "}");
 }
@@ -149,10 +152,10 @@ bool Workstation::OnEvent(const SEvent &event)
 	if (mode == Mode::Walking && targeted && event.EventType == EET_MOUSE_INPUT_EVENT) {
 		if (event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
 			input->clear();
-			deadline = Clock::now() + std::chrono::seconds(8);
 			if (texture) {
 				focus();
 			} else {
+				deadline = Clock::now() + std::chrono::seconds(8);
 				mode = Mode::Starting;
 				if (!surface) {
 					int request = connectLocal("terminal.sock");
@@ -206,11 +209,13 @@ void Workstation::step(bool enabled)
 		if (fd < 0 || !sendMessage(R"({"type":"hello","version":0})"))
 			return;
 	}
-	if (!active || ((mode == Mode::Starting || mode == Mode::Pending) &&
-			Clock::now() >= deadline))
+	if (!active)
 		leave();
 	if (fd >= 0 && !receive())
 		disconnect();
+	// Prefer an acknowledgement already waiting on a slow rendering tick.
+	if ((mode == Mode::Starting || mode == Mode::Pending) && Clock::now() >= deadline)
+		leave();
 	if (mode != Mode::Walking)
 		input->clear();
 }
@@ -265,7 +270,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return false;
 	const auto &id = msg["surface"];
 	if (type == "focus_changed" && id.isNull()) {
-		if (mode == Mode::Typing)
+		if (mode == Mode::Typing || mode == Mode::Pending)
 			mode = Mode::Walking;
 		return true;
 	}
