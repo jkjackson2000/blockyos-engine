@@ -15,7 +15,7 @@ struct PointedThing;
 class Client;
 namespace Json { class Value; }
 
-// One local workstation for the Linux nested-session experiment (#26).
+// Two fixed Linux workstations share a single keyboard focus.
 // The lifetime of this receiver is strictly inside Game::run.
 class Workstation final : public IEventReceiver
 {
@@ -36,24 +36,36 @@ private:
 	IEventReceiver *previous;
 	InputHandler *input;
 	video::IVideoDriver *driver;
-	video::ITexture *texture = nullptr;
+	struct Station {
+		v3s16 anchor;
+		const char *node;
+		const char *socket;
+		const char *role;
+		video::ITexture *texture = nullptr;
+		u32 surface = 0;
+		bool visible = false;
+	};
+	Station stations[2] = {
+		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
+		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},
+	};
+	Station *targeted = nullptr;
+	Station *selected = nullptr;
 	int fd = -1;
 	bool ready = false;
 	bool active = false;
-	bool visible = false;
-	bool targeted = false;
 	Mode mode = Mode::Walking;
 	Clock::time_point deadline{};
-	u32 surface = 0;
 	std::vector<char> buffer;
 	size_t received = 0;
 
-	void resetSurface();
+	void resetSurface(Station &station);
+	void drawStation(const Station &station, v3s16 offset);
 	void disconnect();
 	void leave();
 	void focus();
 	bool sendMessage(const std::string &json);
 	bool receive();
 	bool handle(const Json::Value &msg, const char *pixels, u32 size);
-	bool upload(const Json::Value &msg, const char *pixels, u32 size);
+	bool upload(Station &station, const Json::Value &msg, const char *pixels, u32 size);
 };
