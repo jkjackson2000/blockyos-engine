@@ -282,6 +282,10 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return false;
 	if (type == "surface_created" && !surface) {
 		surface = id.asUInt();
+		// The first full frame can span many reads on a software seat.
+		// Give it its own bounded wait, without reviving a cancelled click.
+		if (mode == Mode::Starting)
+			deadline = Clock::now() + std::chrono::seconds(8);
 		return true;
 	}
 	if (surface != id.asUInt())
