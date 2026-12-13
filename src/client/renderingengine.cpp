@@ -3,7 +3,9 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 // Copyright (C) 2017 nerzhul, Loic Blot <loic.blot@unix-experience.fr>
 
+#include <cstdlib>
 #include <optional>
+#include <string_view>
 #include <irrlicht.h>
 #include "IMeshCache.h"
 #include "fontengine.h"
@@ -295,6 +297,43 @@ void RenderingEngine::draw_load_screen(const std::wstring &text,
 {
 	v2u32 screensize = getWindowSize();
 
+	int percent_min = 0;
+	int percent_max = percent;
+	if (indef_pos) {
+		*indef_pos = fmodf(*indef_pos + (dtime * 50.0f), 140.0f);
+		percent_max = std::min((int) *indef_pos, 100);
+		percent_min = std::max((int) *indef_pos - 40, 0);
+	}
+
+	// The direct desktop uses the same wordmark and palette as Linux login.
+	// Standalone clients and unpackaged builds keep their normal status text.
+	const char *session = std::getenv("BLOCKYOS_SESSION");
+	if (session && std::string_view(session) == "1" && tsrc &&
+			fs::PathExists(porting::path_share + "/textures/base/pack/blockyos_wordmark.png")) {
+		auto *mark = tsrc->getTexture("blockyos_wordmark.png");
+		if (mark) {
+			const auto size = mark->getSize();
+			const s32 x = screensize.X / 2;
+			const s32 y = screensize.Y / 2;
+			const s32 width = std::min<s32>(628, screensize.X * 9 / 10);
+			const s32 h = width * size.Height / size.Width / 2;
+			driver->beginScene(true, true, video::SColor(255, 25, 44, 36));
+			driver->draw2DImage(mark, {x - width / 2, y - h, x + width / 2, y + h},
+					{0, 0, (s32)size.Width, (s32)size.Height}, nullptr, nullptr, true);
+			const s32 bar = std::min<s32>(300, width);
+			const s32 left = x - bar / 2;
+			const s32 top = y + h + 48;
+			driver->draw2DRectangle(video::SColor(255, 48, 65, 56),
+					{left, top, left + bar, top + 10});
+			if (percent_max > percent_min && percent_max <= 100)
+				driver->draw2DRectangle(video::SColor(255, 167, 216, 116),
+						{left + bar * percent_min / 100, top,
+								left + bar * percent_max / 100, top + 10});
+			driver->endScene();
+			return;
+		}
+	}
+
 	v2s32 textsize(g_fontengine->getTextWidth(text), g_fontengine->getLineHeight());
 	v2s32 center(screensize.X / 2, screensize.Y / 2);
 	core::rect<s32> textrect(center - textsize / 2, center + textsize / 2);
@@ -321,13 +360,6 @@ void RenderingEngine::draw_load_screen(const std::wstring &text,
 		g_menucloudsmgr->drawAll();
 	}
 
-	int percent_min = 0;
-	int percent_max = percent;
-	if (indef_pos) {
-		*indef_pos = fmodf(*indef_pos + (dtime * 50.0f), 140.0f);
-		percent_max = std::min((int) *indef_pos, 100);
-		percent_min = std::max((int) *indef_pos - 40, 0);
-	}
 	// draw progress bar
 	if ((percent_min >= 0) && (percent_max <= 100)) {
 		video::ITexture *progress_img = tsrc->getTexture("progress_bar.png");
