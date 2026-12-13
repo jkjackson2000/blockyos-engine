@@ -1,9 +1,13 @@
+// Modified by BlockyOS 2026-12-12 for the local Linux workstation (#26).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 // Copyright (C) 2017 numzero, Lobachevskiy Vitaliy <numzer0@yandex.ru>
 
 #include "plain.h"
+#ifdef __linux__
+#include "client/workstation.h"
+#endif
 #include "secondstage.h"
 #include "settings.h"
 #include "client/camera.h"
@@ -22,6 +26,10 @@ void Draw3D::run(PipelineContext &context)
 
 	context.device->getSceneManager()->drawAll();
 	context.device->getVideoDriver()->setTransform(video::ETS_WORLD, core::IdentityMatrix);
+#ifdef __linux__
+	if (auto *station = dynamic_cast<Workstation *>(context.device->getEventReceiver()))
+		station->drawBlock(context.client->getCamera()->getOffset());
+#endif
 	if (!context.show_hud)
 		return;
 	context.hud->drawBlockBounds();
@@ -56,6 +64,10 @@ void DrawHUD::run(PipelineContext &context)
 	}
 
 	context.device->getGUIEnvironment()->drawAll();
+#ifdef __linux__
+	if (auto *station = dynamic_cast<Workstation *>(context.device->getEventReceiver()))
+		station->drawFocused();
+#endif
 }
 
 
