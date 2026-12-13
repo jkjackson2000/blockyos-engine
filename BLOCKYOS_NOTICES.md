@@ -34,6 +34,10 @@ Both build and runtime switches default to off.
 The same day, #26 separated the startup and first-frame timeouts in
 `src/client/workstation.cpp` after measuring a slow software seat.
 
+On 2026-12-13, [BlockyOS #9](https://github.com/jkjackson2000/blockyos/issues/9)
+extended `src/client/workstation.{cpp,h}` with a fixed chat display, separate
+textures, local focus and a chat title bar. The compositor assigns each role.
+
 ## Upstream base
 
 | | |
