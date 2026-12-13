@@ -554,6 +554,11 @@ endif()
 
 # Client sources
 if (BUILD_CLIENT)
+	# BlockyOS #13, 2026-12-12. No test writer in ordinary client builds.
+	option(BLOCKYOS_RIG_STATE "Expose local player observations in disposable Linux tests" OFF)
+	if(BLOCKYOS_RIG_STATE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		set_property(SOURCE client/workstation.cpp APPEND PROPERTY COMPILE_DEFINITIONS BLOCKYOS_RIG_STATE)
+	endif()
 	add_subdirectory(client)
 	add_subdirectory(gui)
 	add_subdirectory(irrlicht_changes)
