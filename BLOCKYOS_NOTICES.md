@@ -15,6 +15,19 @@ with or endorsed by the Luanti project.
 The upstream `README.md` and `LICENSE.txt` are kept unchanged. This file
 covers what BlockyOS changed and how each component is licensed.
 
+## Native workstation (2026-12-12)
+
+BlockyOS added the MIT-licensed Linux client in `src/client/workstation.{cpp,h}`
+and changed `src/client/CMakeLists.txt`, `src/client/game.cpp` and
+`src/client/render/plain.cpp` to build, attach and draw it. The integration
+uses the existing SDL input and Irrlicht rendering interfaces. No new media. See [MIT terms](LICENSES/BlockyOS-MIT.txt).
+The combined engine remains LGPL-2.1-or-later. See
+[jkjackson2000/blockyos#26](https://github.com/jkjackson2000/blockyos/issues/26).
+
+The CMake, Xcode and Docker installs include this notice and license texts.
+The Docker and ARM64 checks use prometheus-cpp v1.3.0 for its bundled
+civetweb. Revisit the pin when both build environments supply civetweb.
+
 ## Upstream base
 
 | | |

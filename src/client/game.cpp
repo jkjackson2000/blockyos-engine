@@ -1,8 +1,12 @@
+// Modified by BlockyOS 2026-12-12 for the local Linux workstation (#26).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "game_internal.h"
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "workstation.h"
+#endif
 
 #include <cmath>
 #include <csignal>
@@ -506,6 +510,13 @@ void Game::run()
 	porting::setPlayingNowNotification(true);
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+	// BlockyOS #26. Opt-in only for the local, unprivileged desktop game.
+	std::unique_ptr<Workstation> workstation;
+	if (simple_singleplayer_mode && server && server->getGameSpec()->id == "blockyos" &&
+			getenv("BLOCKYOS_SESSION") && !strcmp(getenv("BLOCKYOS_SESSION"), "1"))
+		workstation = std::make_unique<Workstation>(device, input);
+#endif
 	auto framemarker = FrameMarker("Game::run()-frame").started();
 
 	while (m_rendering_engine->run()
@@ -557,7 +568,17 @@ void Game::run()
 		// since it's invisible to the user. But it needs to be consistent.
 		updateCameraOffset();
 
+#if defined(__linux__) && !defined(__ANDROID__)
+		if (workstation)
+			workstation->step(device->isWindowActive() && !isMenuActive() &&
+					!gui_chat_console->isOpen());
+#endif
 		processUserInput(dtime);
+#if defined(__linux__) && !defined(__ANDROID__)
+		const bool typing = workstation && workstation->capturesInput();
+		if (typing)
+			m_first_loop_after_window_activation = true;
+#endif
 		// Update camera before player movement to avoid camera lag of one frame
 		updateCameraDirection(&cam_view_target, dtime);
 		if (m_cache_cam_smoothing <= 0.0f) {
@@ -576,7 +597,16 @@ void Game::run()
 					cam_damp_lambda
 			);
 		}
-		updatePlayerControl(cam_view);
+#if defined(__linux__) && !defined(__ANDROID__)
+		if (typing) {
+			// Also suppress auto-forward, toggle keys and auto-jump.
+			PlayerControl idle;
+			idle.pitch = cam_view.camera_pitch;
+			idle.yaw = cam_view.camera_yaw;
+			client->setPlayerControl(idle);
+		} else
+#endif
+			updatePlayerControl(cam_view);
 
 		updatePauseState();
 		if (m_is_paused)
@@ -590,6 +620,12 @@ void Game::run()
 		updateCamera(dtime);
 		updateSound(dtime);
 		processPlayerInteraction(dtime, m_game_ui->m_flags.show_hud);
+#if defined(__linux__) && !defined(__ANDROID__)
+		if (workstation)
+			workstation->updateTarget(client, runData.pointed_old);
+		if (typing)
+			m_game_ui->clearInfoText();
+#endif
 		updateFrame(&graph, &stats, dtime, cam_view);
 		updateProfilerGraphs(&graph);
 

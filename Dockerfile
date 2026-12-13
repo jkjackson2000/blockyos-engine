@@ -12,7 +12,7 @@ RUN apk add --no-cache git build-base cmake curl-dev zlib-dev zstd-dev \
 
 WORKDIR /usr/src/
 
-ADD https://github.com/jupp0r/prometheus-cpp.git?branch=master /usr/src/prometheus-cpp
+ADD https://github.com/jupp0r/prometheus-cpp.git?tag=v1.3.0&checksum=e5fada43131d251e9c4786b04263ce98b6767ba5 /usr/src/prometheus-cpp
 ADD https://github.com/libspatialindex/libspatialindex.git?branch=main /usr/src/libspatialindex
 ADD --keep-git-dir https://luajit.org/git/luajit.git?branch=${LUAJIT_VERSION} /usr/src/luajit
 
@@ -39,7 +39,8 @@ FROM dev AS builder
 
 COPY .git /usr/src/luanti/.git
 COPY CMakeLists.txt /usr/src/luanti/CMakeLists.txt
-COPY README.md /usr/src/luanti/README.md
+COPY README.md BLOCKYOS_NOTICES.md LICENSE.txt COPYING.LESSER /usr/src/luanti/
+COPY LICENSES /usr/src/luanti/LICENSES
 COPY minetest.conf.example /usr/src/luanti/minetest.conf.example
 COPY builtin /usr/src/luanti/builtin
 COPY cmake /usr/src/luanti/cmake
@@ -75,6 +76,7 @@ WORKDIR /var/lib/minetest
 
 COPY --from=builder /usr/local/share/luanti /usr/local/share/luanti
 COPY --from=builder /usr/local/bin/luantiserver /usr/local/bin/luantiserver
+COPY --from=builder /usr/local/share/doc/luanti /usr/local/share/doc/luanti
 COPY --from=builder /usr/local/share/doc/luanti/minetest.conf.example /etc/minetest/minetest.conf
 COPY --from=builder /usr/local/lib/libspatialindex* /usr/local/lib/
 COPY --from=builder /usr/local/lib/libluajit* /usr/local/lib/

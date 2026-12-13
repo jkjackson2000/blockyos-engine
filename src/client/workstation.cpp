@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 BlockyOS contributors
+
+#include "workstation.h"
+#include "client.h"
+#include "clientmap.h"
+#include "inputhandler.h"
+#include "nodedef.h"
+#include "util/pointedthing.h"
+#include "log.h"
+#include <IVideoDriver.h>
+#include <json/json.h>
+#include <linux/input-event-codes.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
+#include <memory>
+
+namespace {
+// The map can hide the display. Neither a node nor its metadata selects an app.
+const v3s16 anchor(2, 1, 3);
+
+int connectLocal(const char *name)
+{
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	if (!dir || *dir != '/' || geteuid() == 0)
+		return -1;
+	sockaddr_un addr{};
+	addr.sun_family = AF_UNIX;
+	const std::string path = std::string(dir) + "/blockyos/" + name;
+	if (path.size() >= sizeof(addr.sun_path))
+		return -1;
+	memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -1;
+	ucred peer{};
+	socklen_t size = sizeof(peer);
+	if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) ||
+			getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != geteuid()) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+// CIrrDeviceSDL supplies USB HID scancodes. Preserve physical keys, including
+// both Shifts, instead of guessing modifiers from translated characters.
+int evdev(u32 scan)
+{
+	static constexpr int codes[] = {
+		KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
+		KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
+		KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z,
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0,
+		KEY_ENTER, KEY_ESC, KEY_BACKSPACE, KEY_TAB, KEY_SPACE, KEY_MINUS,
+		KEY_EQUAL, KEY_LEFTBRACE, KEY_RIGHTBRACE, KEY_BACKSLASH, KEY_102ND,
+		KEY_SEMICOLON, KEY_APOSTROPHE, KEY_GRAVE, KEY_COMMA, KEY_DOT, KEY_SLASH,
+		KEY_CAPSLOCK, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7,
+		KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12, KEY_SYSRQ, KEY_SCROLLLOCK,
+		KEY_PAUSE, KEY_INSERT, KEY_HOME, KEY_PAGEUP, KEY_DELETE, KEY_END,
+		KEY_PAGEDOWN, KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP,
+	};
+	static constexpr int modifiers[] = {KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_LEFTALT,
+		KEY_LEFTMETA, KEY_RIGHTCTRL, KEY_RIGHTSHIFT, KEY_RIGHTALT, KEY_RIGHTMETA};
+	if (scan >= 224 && scan < 232)
+		return modifiers[scan - 224];
+	return scan >= 4 && scan - 4 < std::size(codes) ? codes[scan - 4] : 0;
+}
+
+u32 readLE(const char *bytes)
+{
+	u32 value;
+	memcpy(&value, bytes, sizeof(value));
+	return le32toh(value);
+}
+}
+
+Workstation::Workstation(IrrlichtDevice *device, InputHandler *input) :
+	device(device), previous(device->getEventReceiver()), input(input),
+	driver(device->getVideoDriver())
+{
+	device->setEventReceiver(this);
+}
+
+Workstation::~Workstation()
+{
+	device->setEventReceiver(previous);
+	disconnect();
+}
+
+void Workstation::resetSurface()
+{
+	if (texture)
+		driver->removeTexture(texture);
+	texture = nullptr;
+	surface = 0;
+	mode = Mode::Walking;
+}
+
+void Workstation::disconnect()
+{
+	if (fd >= 0) {
+		close(fd);
+		fd = -1;
+		actionstream << "BlockyOS bridge disconnected" << std::endl;
+	}
+	resetSurface();
+	ready = false;
+	received = 0;
+	buffer.clear();
+	deadline = Clock::now() + std::chrono::seconds(1);
+}
+
+bool Workstation::sendMessage(const std::string &json)
+{
+	// Fail closed on backpressure, including partial sends. Disconnecting
+	// releases the seat even if the dropped message was a key-up.
+	u32 prefix[] = {htole32(static_cast<u32>(json.size())), 0};
+	std::string bytes(reinterpret_cast<char *>(prefix), sizeof(prefix));
+	bytes += json;
+	if (send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) != (ssize_t)bytes.size()) {
+		disconnect();
+		return false;
+	}
+	return true;
+}
+
+void Workstation::leave()
+{
+	if (mode != Mode::Walking) {
+		mode = Mode::Walking;
+		sendMessage(R"({"type":"focus","surface":null})");
+		input->clear();
+	}
+}
+
+void Workstation::focus()
+{
+	// Starting foot and waiting for the seat are separate operations. A
+	// slow first frame must not consume the focus confirmation timeout.
+	deadline = Clock::now() + std::chrono::seconds(8);
+	mode = Mode::Pending;
+	sendMessage(R"({"type":"focus","surface":)" + std::to_string(surface) + "}");
+}
+
+bool Workstation::OnEvent(const SEvent &event)
+{
+	if (!ready || !active || !device->isWindowFocused())
+		return previous->OnEvent(event);
+	if (mode == Mode::Walking && targeted && event.EventType == EET_MOUSE_INPUT_EVENT) {
+		if (event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
+			input->clear();
+			if (texture) {
+				focus();
+			} else {
+				deadline = Clock::now() + std::chrono::seconds(8);
+				mode = Mode::Starting;
+				if (!surface) {
+					int request = connectLocal("terminal.sock");
+					if (request < 0)
+						leave();
+					else
+						close(request);
+				}
+			}
+			return true;
+		}
+		if (event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN && surface) {
+			sendMessage(R"({"type":"close","surface":)" + std::to_string(surface) + "}");
+			return true;
+		}
+	}
+	if (mode == Mode::Walking)
+		return previous->OnEvent(event);
+	if (event.EventType == EET_MOUSE_INPUT_EVENT || event.EventType == EET_STRING_INPUT_EVENT)
+		return true;
+	if (event.EventType != EET_KEY_INPUT_EVENT)
+		return previous->OnEvent(event);
+
+	const int code = evdev(event.KeyInput.SystemKeyCode);
+	const bool down = event.KeyInput.PressedDown;
+	if (code == KEY_ESC) {
+		if (down)
+			leave();
+	} else if (mode == Mode::Typing && code == KEY_F9) {
+		if (down) {
+			std::string size = texture->getSize().Width == 800 ?
+					R"("width":640,"height":400)" : R"("width":800,"height":480)";
+			sendMessage(R"({"type":"resize","surface":)" + std::to_string(surface) +
+					"," + size + "}");
+		}
+	} else if (mode == Mode::Typing && code) {
+		sendMessage(R"({"type":"key","keycode":)" + std::to_string(code) +
+				R"(,"state":")" + (down ? "pressed" : "released") + "\"}");
+	}
+	return true;
+}
+
+void Workstation::step(bool enabled)
+{
+	active = enabled && device->isWindowFocused();
+	if (fd < 0) {
+		if (Clock::now() < deadline)
+			return;
+		fd = connectLocal("bridge-0.sock");
+		deadline = Clock::now() + std::chrono::seconds(1);
+		if (fd < 0 || !sendMessage(R"({"type":"hello","version":0})"))
+			return;
+	}
+	if (!active)
+		leave();
+	if (fd >= 0 && !receive())
+		disconnect();
+	// Prefer an acknowledgement already waiting on a slow rendering tick.
+	if ((mode == Mode::Starting || mode == Mode::Pending) && Clock::now() >= deadline)
+		leave();
+	if (mode != Mode::Walking)
+		input->clear();
+}
+
+// Read exactly one message at a time. Limit work per game tick even if the
+// compositor is continuously writable. Never read past the validated prefix.
+bool Workstation::receive()
+{
+	for (int i = 0; i < 32; ++i) {
+		if (!received)
+			buffer.resize(8);
+		const ssize_t count = recv(fd, buffer.data() + received, buffer.size() - received, 0);
+		if (count < 0)
+			return errno == EAGAIN || errno == EINTR;
+		if (!count)
+			return false;
+		received += count;
+		if (received != buffer.size())
+			continue;
+		const u32 header = readLE(buffer.data()), size = readLE(buffer.data() + 4);
+		if (!header || header > 65536 || size > 64 * 1024 * 1024)
+			return false;
+		if (received == 8) {
+			buffer.resize(8 + header + size);
+			continue;
+		}
+		Json::Value msg;
+		Json::CharReaderBuilder builder;
+		builder["failIfExtra"] = true;
+		builder["rejectDupKeys"] = true;
+		std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+		const char *start = buffer.data() + 8;
+		received = 0;
+		if (!reader->parse(start, start + header, &msg, nullptr) || !msg.isObject() ||
+				!handle(msg, start + header, size))
+			return false;
+	}
+	return true;
+}
+
+bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
+{
+	const auto &type = msg["type"];
+	if (!ready) {
+		if (size || type != "hello" || msg["version"] != 0)
+			return false;
+		ready = true;
+		actionstream << "BlockyOS bridge ready" << std::endl;
+		return true;
+	}
+	if (size && type != "frame")
+		return false;
+	const auto &id = msg["surface"];
+	if (type == "focus_changed" && id.isNull()) {
+		if (mode == Mode::Typing || mode == Mode::Pending)
+			mode = Mode::Walking;
+		return true;
+	}
+	if (!id.isUInt() || !id.asUInt())
+		return false;
+	if (type == "surface_created" && !surface) {
+		surface = id.asUInt();
+		return true;
+	}
+	if (surface != id.asUInt())
+		return false;
+	if (type == "frame") {
+		if (!msg["serial"].isUInt64() || !upload(msg, pixels, size))
+			return false;
+		if (!sendMessage(R"({"type":"frame_ack","surface":)" + std::to_string(surface) +
+				R"(,"serial":)" + std::to_string(msg["serial"].asUInt64()) + "}"))
+			return false;
+		if (mode == Mode::Starting)
+			focus();
+	} else if (type == "focus_changed") {
+		if (mode == Mode::Pending && active && texture) {
+			mode = Mode::Typing;
+			actionstream << "BlockyOS typing on surface " << surface << std::endl;
+		}
+	} else if (type == "surface_destroyed") {
+		actionstream << "BlockyOS detached surface " << surface << std::endl;
+		resetSurface();
+	} else if (type != "surface_size") {
+		return false;
+	}
+	return true;
+}
+
+bool Workstation::upload(const Json::Value &msg, const char *pixels, u32 size)
+{
+	if (!msg["width"].isUInt() || !msg["height"].isUInt() || !msg["stride"].isUInt() ||
+			(msg["format"] != "argb8888" && msg["format"] != "xrgb8888"))
+		return false;
+	const u32 w = msg["width"].asUInt(), h = msg["height"].asUInt();
+	const u32 stride = msg["stride"].asUInt();
+	if (!w || !h || w > 8192 || h > 8192 || stride < w * 4 ||
+			static_cast<u64>(stride) * h != size)
+		return false;
+	const core::dimension2du dimensions(w, h);
+	if (!texture || texture->getSize() != dimensions) {
+		if (texture)
+			driver->removeTexture(texture);
+		const bool mipmaps = driver->getTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS);
+		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, false);
+		texture = driver->addTexture(dimensions, "#blockyos/terminal", video::ECF_A8R8G8B8);
+		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, mipmaps);
+		if (!texture || texture->getSize() != dimensions ||
+				texture->getColorFormat() != video::ECF_A8R8G8B8 || texture->getPitch() < w * 4)
+			return false;
+		actionstream << "BlockyOS texture " << w << "x" << h << std::endl;
+	}
+	auto *dest = static_cast<char *>(texture->lock(video::ETLM_WRITE_ONLY));
+	if (!dest)
+		return false;
+	// On little-endian Linux both shm formats store B,G,R in memory order.
+	// Both draws are opaque, ignoring X and compositing premultiplied A on black.
+	for (u32 y = 0; y < h; ++y)
+		memcpy(dest + y * texture->getPitch(), pixels + y * stride, w * 4);
+	texture->unlock();
+	return true;
+}
+
+void Workstation::updateTarget(Client *client, const PointedThing &pointed)
+{
+	auto &map = client->getEnv().getClientMap();
+	visible = map.getNodeDefManager()->get(map.getNode(anchor)).name ==
+			"blockyos:app_block_placeholder";
+	targeted = visible && pointed.type == POINTEDTHING_NODE &&
+			pointed.node_undersurface == anchor;
+	if (!visible)
+		leave();
+}
+
+void Workstation::drawBlock(v3s16 offset)
+{
+	if (!texture || !visible)
+		return;
+	const auto center = intToFloat(anchor - offset, BS);
+	const float x = center.X, y = center.Y, z = center.Z - 0.502f * BS;
+	const float r = 0.46f * BS;
+	const video::SColor white(255, 255, 255, 255);
+	const video::S3DVertex quad[] = {
+		{x-r, y+r, z, 0, 0, -1, white, 0, 0},
+		{x+r, y+r, z, 0, 0, -1, white, 1, 0},
+		{x+r, y-r, z, 0, 0, -1, white, 1, 1},
+		{x-r, y-r, z, 0, 0, -1, white, 0, 1},
+	};
+	const u16 indices[] = {0, 1, 2, 0, 2, 3};
+	video::SMaterial material;
+	material.UseMipMaps = false;
+	material.setTexture(0, texture);
+	driver->setMaterial(material);
+	driver->drawVertexPrimitiveList(quad, 4, indices, 2);
+}
+
+void Workstation::drawFocused()
+{
+	if (mode != Mode::Typing || !texture)
+		return;
+	const auto screen = driver->getScreenSize();
+	const auto size = texture->getSize();
+	const float scale = std::min(1.f, 0.9f * std::min(
+			float(screen.Width) / size.Width, float(screen.Height) / size.Height));
+	const int w = size.Width * scale, h = size.Height * scale;
+	const int x = (screen.Width - w) / 2, y = (screen.Height - h) / 2;
+	driver->draw2DRectangle(video::SColor(255, 106, 73, 42), {x-6, y-6, x+w+6, y+h+6});
+	driver->draw2DImage(texture, {x, y, x+w, y+h}, {0, 0, (s32)size.Width, (s32)size.Height});
+}
