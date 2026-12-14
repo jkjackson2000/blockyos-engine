@@ -9,6 +9,7 @@
 #endif
 
 #include "gettext.h"
+#include "settings.h"
 #include "nodemetadata.h"
 #include "renderingengine.h"
 #include "client.h"
@@ -287,6 +288,12 @@ void GameFormSpec::showPauseMenuFormSpec(const std::string &formspec, const std:
 	// The pause menu env is a trusted context like the mainmenu env and provides
 	// the in-game settings formspec.
 	// Neither CSM nor the server must be allowed to mess with it.
+
+	// The desktop has no normal engine exit. Persist settings when its
+	// trusted dialog closes, before the player shuts down from a terminal.
+	if (isBlockyDesktop() && formspec.empty() && formname == "__builtin:settings" &&
+			!g_settings_path.empty() && !g_settings->updateConfigFile(g_settings_path.c_str()))
+		errorstream << "Could not save BlockyOS settings" << std::endl;
 
 	// Reuse only the trusted settings form. Regeneration preserves keyboard
 	// focus when changing pages and values instead of jumping back to Search.
