@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-14 for programmatic field focus (#58).
 // Copyright (C) 2002-2012 Nikolaus Gebhardt
 // This file is part of the "Irrlicht Engine".
 // For conditions of distribution and use, see copyright notice in irrlicht.h
@@ -825,6 +826,14 @@ static int wrap_PollEvent(SDL_Event *ev)
 bool CIrrDeviceSDL::run()
 {
 	os::Timer::tick();
+
+	// A form rebuilt while drawing can focus an edit box between input
+	// events. Enable text delivery before polling the first keystroke.
+	if (GUIEnvironment && Window && !SDL_TextInputActive(Window)) {
+		auto *focus = GUIEnvironment->getFocus();
+		if (focus && focus->acceptsIME())
+			resetReceiveTextInputEvents();
+	}
 
 	SEvent irrevent;
 	SDL_Event SDL_event;

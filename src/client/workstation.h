@@ -7,6 +7,7 @@
 #include <ITexture.h>
 #include "irrlichttypes_bloated.h"
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,9 @@ private:
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
 		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},
 	};
+	std::optional<v3s16> chest;
+	bool open_chest = false;
+	void showChest(Client *client, v3s16 position);
 	Station *targeted = nullptr;
 	Station *selected = nullptr;
 	int fd = -1;
