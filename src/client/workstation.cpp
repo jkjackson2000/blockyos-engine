@@ -149,7 +149,8 @@ void Workstation::focus()
 	// slow first frame must not consume the focus confirmation timeout.
 	deadline = Clock::now() + std::chrono::seconds(8);
 	mode = Mode::Pending;
-	sendMessage(R"({"type":"focus","surface":)" + std::to_string(selected->surface) + "}");
+	sendMessage(R"({"type":"focus","surface":)" + std::to_string(selected->surface) +
+			R"(,"request":)" + std::to_string(++focus_request) + "}");
 }
 
 bool Workstation::OnEvent(const SEvent &event)
@@ -278,7 +279,10 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return false;
 	const auto &id = msg["surface"];
 	if (type == "focus_changed" && id.isNull()) {
-		if (mode == Mode::Typing || mode == Mode::Pending)
+		// Escape may have been followed by another click before the
+		// release arrived. A release ends typing, never grants focus,
+		// and cannot answer the newer request. Pending still times out.
+		if (mode == Mode::Typing)
 			mode = Mode::Walking;
 		return true;
 	}
@@ -315,6 +319,11 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		if (mode == Mode::Starting && station == selected)
 			focus();
 	} else if (type == "focus_changed") {
+		// A cancelled click on the same surface may still be in flight.
+		// Older v0 seats don't echo a request number.
+		const auto &request = msg["request"];
+		if (!request.isNull() && (!request.isUInt64() || request.asUInt64() != focus_request))
+			return true;
 		if (mode == Mode::Pending && active && station == selected && station->texture) {
 			mode = Mode::Typing;
 			actionstream << "BlockyOS typing on surface " << surface << std::endl;
