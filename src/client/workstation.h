@@ -55,6 +55,7 @@ private:
 	bool ready = false;
 	bool active = false;
 	Mode mode = Mode::Walking;
+	u64 focus_request = 0;
 	Clock::time_point deadline{};
 	std::vector<char> buffer;
 	size_t received = 0;
