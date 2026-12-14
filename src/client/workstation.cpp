@@ -161,6 +161,13 @@ bool Workstation::OnEvent(const SEvent &event)
 {
 	if (!ready || !active || !device->isWindowFocused())
 		return previous->OnEvent(event);
+	if (mode == Mode::Walking && chest && !isMenuActive() &&
+			event.EventType == EET_MOUSE_INPUT_EVENT &&
+			event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) {
+		open_chest = true;
+		input->clear();
+		return true;
+	}
 	if (mode == Mode::Walking && targeted && event.EventType == EET_MOUSE_INPUT_EVENT) {
 		if (event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
 			input->clear();
@@ -381,6 +388,15 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
+	const auto pos = pointed.node_undersurface;
+	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
+			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
+	// A node can supply the inventory location only. Files require a second,
+	// local action inside the client-created menu.
+	if (open_chest && on_chest && chest == pos && ready && active && !isMenuActive())
+		showChest(client, pos);
+	open_chest = false;
+	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
 	for (auto &station : stations) {
 		station.visible = map.getNodeDefManager()->get(map.getNode(station.anchor)).name ==
 				station.node;

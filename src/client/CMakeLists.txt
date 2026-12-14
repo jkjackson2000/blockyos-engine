@@ -1,4 +1,4 @@
-# Modified by BlockyOS 2026-12-12 for the local Linux workstation (#26).
+# Modified by BlockyOS 2026-12-14 for the local Linux workstation and chest (#26, #58).
 set(sound_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/sound.cpp)
 
 if(USE_SOUND)
@@ -52,6 +52,7 @@ set(client_SRCS
 	${CMAKE_CURRENT_SOURCE_DIR}/content_mapblock.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/filecache.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fontengine.cpp
+	$<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/chest.cpp>
 	$<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/workstation.cpp>
 	${CMAKE_CURRENT_SOURCE_DIR}/game.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/gameui.cpp
