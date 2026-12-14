@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-14 for local menu navigation (#51).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2013 celeron55, Perttu Ahola <celeron55@gmail.com>
@@ -3702,6 +3703,17 @@ void GUIFormSpecMenu::drawMenu()
 
 	updateSelectedItem();
 
+	// Closing a submenu restores focus to its parent, not a button.
+	if (isDesktopPause() && Environment->getFocus() == this) {
+		for (const auto &field : m_fields) {
+			if (field.fname == "btn_settings") {
+				Environment->setFocus(getElementFromId(field.fid));
+				m_show_focus = true;
+				break;
+			}
+		}
+	}
+
 	// Auto-scroll to center focused element when Tab enables focus tracking
 	autoScroll();
 
@@ -3713,6 +3725,10 @@ void GUIFormSpecMenu::drawMenu()
 	v2u32 screenSize = driver->getScreenSize();
 	core::rect<s32> allbg(0, 0, screenSize.X, screenSize.Y);
 
+	if (doPause && isTabGroup() && m_text_dst->m_formname == "__builtin:settings") {
+		driver->draw2DRectangle(video::SColor(136, 16, 37, 28), allbg);
+		driver->draw2DRectangle(video::SColor(255, 37, 69, 54), AbsoluteRect);
+	}
 	if (m_bgfullscreen)
 		driver->draw2DRectangle(m_fullscreen_bgcolor, allbg, &allbg);
 	if (m_bgnonfullscreen)
@@ -4392,6 +4408,14 @@ bool GUIFormSpecMenu::preprocessEvent(const SEvent& event)
 	// Handle keyboard and touch input to show/hide focus outline
 	switch (event.EventType) {
 	case EET_KEY_INPUT_EVENT:
+		if (isDesktopPause() &&
+				(event.KeyInput.Key == KEY_UP || event.KeyInput.Key == KEY_DOWN)) {
+			if (event.KeyInput.PressedDown) {
+				m_show_focus = true;
+				Environment->setFocus(Environment->getNextElement(event.KeyInput.Key == KEY_UP));
+			}
+			return true;
+		}
 		if (event.KeyInput.PressedDown && event.KeyInput.Key == KEY_TAB &&
 				!event.KeyInput.Control) {
 			m_show_focus = true;
@@ -4532,6 +4556,12 @@ bool GUIFormSpecMenu::OnEvent(const SEvent& event)
 				tabs->setActiveTab(active);
 				return true; // handled
 			}
+		}
+		if (event.KeyInput.PressedDown && isDesktopPause() && kp != EscapeKey &&
+				keySettingHasMatch("keymap_inventory", kp)) {
+			g_gamecallback->inventory_requested = true;
+			tryClose();
+			return true;
 		}
 		if (event.KeyInput.PressedDown && (
 				(kp == EscapeKey) ||

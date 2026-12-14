@@ -5,11 +5,15 @@
 #include "client.h"
 #include "clientmap.h"
 #include "fontengine.h"
-#ifdef BLOCKYOS_RIG_STATE
 #include "filesys.h"
+#include "porting.h"
+#ifdef BLOCKYOS_RIG_STATE
 #include "localplayer.h"
 #endif
 #include "inputhandler.h"
+#include "keycode.h"
+#include "gui/mainmenumanager.h"
+#include "util/string.h"
 #include "nodedef.h"
 #include "util/pointedthing.h"
 #include "log.h"
@@ -443,15 +447,83 @@ void Workstation::drawStation(const Station &station, v3s16 offset)
 	driver->drawVertexPrimitiveList(quad, 4, indices, 2);
 }
 
+static std::string binding(const std::string &setting)
+{
+	for (const auto &key : getKeySetting(setting)) {
+		if (key.getSourceType() == KeyPress::InputSourceType::KEYBOARD ||
+				key.getSourceType() == KeyPress::InputSourceType::MOUSE)
+			return key.name();
+	}
+	return "Unbound";
+}
+
+std::string Workstation::pauseForm()
+{
+	auto key = [](const char *setting) {
+		auto label = binding(setting);
+		str_formspec_escape(label);
+		return label;
+	};
+	// The Arch package supplies the login mark. A standalone checkout
+	// should not request a missing image from the texture source.
+	const std::string title = fs::PathExists(porting::path_share +
+			"/textures/base/pack/blockyos_wordmark.png") ?
+			"image[0.68,0.78;4.9,1;blockyos_wordmark.png]" :
+			"label[2.4,1.28;BlockyOS]";
+	return "formspec_version[6]size[14,8.3]bgcolor[#12251ECD;both;#10251C88]"
+		"box[0,0;14,8.3;#39291EFF]box[0.08,0.08;13.84,8.14;#B17A47FF]"
+		"box[0.16,0.16;13.68,7.98;#71482FFF]box[0.24,0.24;13.52,7.82;#193229FF]" + title +
+		"style_type[label;textcolor=#FFF8E4]"
+		"style_type[button;bgcolor=#85603F;textcolor=#FFF8E4]"
+		"style_type[button:focused;bgcolor=#557F38]"
+		"style_type[button:hovered;bgcolor=#78A64E]"
+		"style_type[button:pressed;bgcolor=#345027]"
+		"set_focus[btn_continue;true]"
+		"button_exit[0.72,2.28;4.8,0.87;btn_continue;Resume]"
+		"button_exit[0.72,3.35;4.8,0.87;btn_inventory;Inventory    (" + key("keymap_inventory") + ")]"
+		"button[0.72,4.42;4.8,0.87;btn_settings;Settings]"
+		"button_exit[0.72,5.49;4.8,0.87;btn_exit_menu;Leave world    (Enter to return)]"
+		"label[0.8,6.98;Tab or arrows to select]"
+		"label[0.8,7.48;Enter to open   /   Esc to resume]"
+		"box[6,0.72;0.04,6.86;#46604BFF]"
+		"style_type[label;textcolor=#BDE288;font=bold]"
+		"label[6.55,1;WORLD CONTROLS]label[6.55,4.97;APP BLOCKS]"
+		"style_type[label;textcolor=#FFF8E4;font=normal]"
+		"label[6.55,1.72;Move / look]label[9.7,1.72;" + key("keymap_forward") + " " +
+			key("keymap_left") + " " + key("keymap_backward") + " " + key("keymap_right") + "  /  Mouse]"
+		"label[6.55,2.32;Jump / sneak]label[9.7,2.32;" + key("keymap_jump") + "  /  " + key("keymap_sneak") + "]"
+		"label[6.55,2.92;Change view]label[9.7,2.92;" + key("keymap_camera_mode") + "]"
+		"label[6.55,3.52;Select slot]label[9.7,3.52;1 - 9  /  Scroll]"
+		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
+		"label[6.55,5.67;Open / type]label[9.7,5.67;Left click]"
+		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
+		"label[6.55,6.87;Request close]label[9.7,6.87;Right click while walking]"
+		"label[6.55,7.47;Esc while walking opens this menu.]";
+}
+
 void Workstation::drawFocused()
 {
+	if (isMenuActive())
+		return;
+	if (mode == Mode::Walking) {
+		auto *font = g_fontengine->getFont();
+		const auto hint = utf8_to_wide(binding("keymap_inventory") + "  Inventory     Esc  Controls & settings");
+		const auto size = font->getDimension(hint.c_str());
+		const int right = driver->getScreenSize().Width - 14;
+		if (right > (int)size.Width + 40) {
+			const core::rect<s32> box(right - size.Width - 24, 14, right, size.Height + 30);
+			driver->draw2DRectangle(video::SColor(224, 25, 44, 36), box);
+			font->draw(hint.c_str(), box, video::SColor(255, 255, 248, 228), true, true);
+		}
+		return;
+	}
 	if (mode != Mode::Typing || !selected || !selected->texture)
 		return;
 	auto *texture = selected->texture;
 	const auto screen = driver->getScreenSize();
 	const auto size = texture->getSize();
 	const bool chat = selected == &stations[1];
-	const int bar = chat ? std::min<int>(screen.Height / 8, g_fontengine->getTextHeight() + 16) : 0;
+	const int bar = std::min<int>(screen.Height / 8, g_fontengine->getTextHeight() + 16);
 	const float scale = std::min(1.f, 0.9f * std::min(
 			float(screen.Width) / size.Width, float(screen.Height - bar) / size.Height));
 	const int w = size.Width * scale, h = size.Height * scale;
@@ -459,14 +531,15 @@ void Workstation::drawFocused()
 	const video::SColor frame = chat ? video::SColor(255, 53, 39, 78) :
 			video::SColor(255, 106, 73, 42);
 	driver->draw2DRectangle(frame, {x-6, y-bar-6, x+w+6, y+h+6});
-	if (chat) {
+	{
 		auto *font = g_fontengine->getFont();
 		const video::SColor mint(255, 148, 255, 206);
 		const core::rect<s32> title(x+10, y-bar-3, x+w-10, y-3);
-		font->draw(L"BlockyOS Agent", title, mint, false, true, &title);
-		const wchar_t *hint = L"F9  Size     Esc  Walk";
+		const wchar_t *name = chat ? L"BlockyOS Agent" : L"Terminal";
+		font->draw(name, title, mint, false, true, &title);
+		const wchar_t *hint = L"F9  Resize     Esc  Back to world";
 		const int left = title.LowerRightCorner.X - (int)font->getDimension(hint).Width;
-		if (left > x + 28 + (int)font->getDimension(L"BlockyOS Agent").Width)
+		if (left > x + 28 + (int)font->getDimension(name).Width)
 			font->draw(hint, {left, y-bar-3, x+w-10, y-3},
 					video::SColor(255, 238, 228, 255), false, true, &title);
 	}

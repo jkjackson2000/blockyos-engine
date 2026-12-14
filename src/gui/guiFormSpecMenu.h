@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-14 for local menu navigation (#51).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2013 celeron55, Perttu Ahola <celeron55@gmail.com>
@@ -302,6 +303,12 @@ public:
 	bool preprocessEvent(const SEvent& event) override;
 	bool OnEvent(const SEvent& event) override;
 
+	void enableDesktopNavigation()
+	{
+		setTabGroup(true);
+		m_show_focus = true;
+	}
+
 	bool doPause = false;
 	bool pausesGame() override { return doPause; }
 
@@ -321,6 +328,11 @@ public:
 	static double getImgsize(v2u32 avail_screensize, double screen_dpi, double gui_scaling);
 
 protected:
+	bool isDesktopPause() const
+	{
+		return doPause && isTabGroup() && m_text_dst->m_formname == "MT_PAUSE_MENU";
+	}
+
 	bool remapClickOutside(const SEvent &event) override;
 
 	v2s32 getBasePos() const
