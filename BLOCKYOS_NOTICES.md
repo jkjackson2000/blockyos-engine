@@ -21,7 +21,9 @@ For [BlockyOS #58](https://github.com/jkjackson2000/blockyos/issues/58),
 the Linux workstation handles clicks on chests and opens a client-only
 file view. Added MIT-licensed `src/client/chest.cpp`, `chest_files.h`
 and `util/blockyos/test_chest_files.cpp`. Updated `src/client/CMakeLists.txt`
-and `workstation.{cpp,h}`. See [MIT terms](LICENSES/BlockyOS-MIT.txt).
+and `workstation.{cpp,h}`. In `irr/src/CIrrDeviceSDL.cpp`, start text input
+for newly focused edit fields before polling the first keystroke.
+See [MIT terms](LICENSES/BlockyOS-MIT.txt).
 The combined engine remains LGPL-2.1-or-later.
 
 ## Native workstation (2026-12-12)
