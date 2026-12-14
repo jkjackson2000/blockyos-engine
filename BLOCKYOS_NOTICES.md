@@ -23,6 +23,7 @@ file view. Added MIT-licensed `src/client/chest.cpp`, `chest_files.h`
 and `util/blockyos/test_chest_files.cpp`. Updated `src/client/CMakeLists.txt`
 and `workstation.{cpp,h}`. In `irr/src/CIrrDeviceSDL.cpp`, start text input
 for newly focused edit fields before polling the first keystroke.
+The native menu uses the game’s original oak panels for Items and Files.
 See [MIT terms](LICENSES/BlockyOS-MIT.txt).
 The combined engine remains LGPL-2.1-or-later.
 

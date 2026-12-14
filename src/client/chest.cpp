@@ -318,20 +318,24 @@ public:
 	void draw()
 	{
 		string form = "formspec_version[6]size[15,11.35]bgcolor[#193229;both;#10251C88]"
-				"style_type[button;bgcolor=#67482F;textcolor=#FFF8E4]"
+				"background[0,0;15,11.35;blockyos_chest_" +
+				string(browsing ? "files" : "items") + ".png]"
+				"style_type[button;bgcolor=#8D592F;textcolor=#FFF8E4]"
 				"style_type[button:hovered;bgcolor=#78964E]"
 				"style_type[label;textcolor=#FFF1D4]"
-				"box[0,0;15,0.09;#D39A52]image[0.5,0.28;0.78,0.78;blockyos_chest_front.png]"
-				"label[1.55,0.7;BlockyOS   /   Chest]"
+				"image[0.65,0.26;0.86,0.86;blockyos_chest_front.png]"
+				"style_type[label;font=bold]label[1.8,0.72;Chest]style_type[label;font=normal]"
 				"button_exit[12.05,0.28;2.45,0.82;close;Close   Esc]";
 		if (edit == Edit::None)
 			form += "style[" + string(browsing ? "files" : "items") + ";bgcolor=#557F38]"
 					"button[5.25,0.28;2.15,0.82;items;Items]button[7.55,0.28;2.15,0.82;files;Files]";
 		if (!browsing) {
-			form += "listcolors[#493626;#916339;#C99457;#193229;#FFF8E4]"
-					"list[context;main;2,1.5;9,3;]label[2,5.65;Inventory]"
-					"label[5.1,5.65;Shift-click to transfer   /   Empty before digging]"
-					"list[current_player;main;2,6.15;9,4;]listring[]";
+			form += "listcolors[#847F75;#D6DFA1;#00000000;#271715;#FFF8E4]"
+					"list[context;main;2,1.5;9,3;]"
+					"style_type[label;font=bold]label[2,5.5;Inventory]"
+					"style_type[label;font=normal]"
+					"label[5.1,5.5;Shift-click to transfer   /   Empty before digging]"
+					"list[current_player;main;2,6;9,4;]listring[]";
 		} else {
 			auto dir = utf8_to_wide("Home" + path.substr(1));
 			if (dir.size() > 34)
@@ -339,7 +343,7 @@ public:
 			form += "label[0.55," + string(edit == Edit::None ? "2.8" : "1.52") +
 					";" + display(wide_to_utf8(dir)) + "]";
 			form += edit == Edit::None ? browser() : editor();
-			form += "style_type[label;textcolor=#F4CB74]label[0.55,10.85;" +
+			form += "style_type[label;textcolor=#F4CB74]label[0.55,10.68;" +
 					display(message.empty() ? "Local files   /   Hidden files and links are omitted" :
 							message, 62) + "]";
 		}
