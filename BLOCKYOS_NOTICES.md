@@ -38,6 +38,13 @@ On 2026-12-13, [BlockyOS #9](https://github.com/jkjackson2000/blockyos/issues/9)
 extended `src/client/workstation.{cpp,h}` with a fixed chat display, separate
 textures, local focus and a chat title bar. The compositor assigns each role.
 
+On 2026-12-14, [BlockyOS #51](https://github.com/jkjackson2000/blockyos/issues/51)
+changed `src/client/game_formspec.cpp`, `src/gui/guiFormSpecMenu.{cpp,h}`
+and `src/gui/mainmenumanager.h` for local pause navigation, settings
+focus and inventory access. `src/client/workstation.{cpp,h}` supplies the
+controls reference and typing hints. The packaged menu reuses the original
+MIT BlockyOS wordmark supplied by the session build. No new bundled media.
+
 ## Upstream base
 
 | | |

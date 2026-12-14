@@ -28,6 +28,7 @@ public:
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void drawBlock(v3s16 offset);
 	void drawFocused();
+	static std::string pauseForm();
 
 private:
 	enum class Mode { Walking, Starting, Pending, Typing };

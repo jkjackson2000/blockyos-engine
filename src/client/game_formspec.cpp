@@ -1,10 +1,15 @@
+// Modified by BlockyOS 2026-12-14 for local menu navigation (#51).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "game_formspec.h"
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "workstation.h"
+#endif
 
 #include "gettext.h"
+#include "settings.h"
 #include "nodemetadata.h"
 #include "renderingengine.h"
 #include "client.h"
@@ -86,6 +91,11 @@ struct HardcodedPauseFormspecHandler : public TextDest
 
 	void gotText(const StringMap &fields)
 	{
+		if (fields.find("btn_inventory") != fields.end()) {
+			g_gamecallback->inventory_requested = true;
+			return;
+		}
+
 		if (fields.find("btn_settings") != fields.end()) {
 			g_gamecallback->openSettings();
 			return;
@@ -192,6 +202,15 @@ public:
 
 //// GameFormSpec
 
+static bool isBlockyDesktop()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+	return dynamic_cast<Workstation *>(RenderingEngine::get_raw_device()->getEventReceiver());
+#else
+	return false;
+#endif
+}
+
 void GameFormSpec::init(Client *client, RenderingEngine *rendering_engine, InputHandler *input)
 {
 	m_client = client;
@@ -270,8 +289,20 @@ void GameFormSpec::showPauseMenuFormSpec(const std::string &formspec, const std:
 	// the in-game settings formspec.
 	// Neither CSM nor the server must be allowed to mess with it.
 
-	// If we send updated formspec contents, we can either (1) recycle the old
-	// GUIFormSpecMenu or (2) close the old and open a new one. This is option 2.
+	// The desktop has no normal engine exit. Persist settings when its
+	// trusted dialog closes, before the player shuts down from a terminal.
+	if (isBlockyDesktop() && formspec.empty() && formname == "__builtin:settings" &&
+			!g_settings_path.empty() && !g_settings->updateConfigFile(g_settings_path.c_str()))
+		errorstream << "Could not save BlockyOS settings" << std::endl;
+
+	// Reuse only the trusted settings form. Regeneration preserves keyboard
+	// focus when changing pages and values instead of jumping back to Search.
+	auto *current = dynamic_cast<GUIFormSpecMenu *>(g_menumgr.tryGetTopMenu());
+	if (isBlockyDesktop() && !formspec.empty() && current && current->doPause &&
+			formname == "__builtin:settings" && current->getName() == formname) {
+		current->setFormSource(new FormspecFormSource(formspec));
+		return;
+	}
 	(void)handleEmptyFormspec("", formname);
 	if (formspec.empty())
 		return;
@@ -288,6 +319,8 @@ void GameFormSpec::showPauseMenuFormSpec(const std::string &formspec, const std:
 
 	fs->setName(formname);
 	fs->doPause = true;
+	if (isBlockyDesktop())
+		fs->enableDesktopNavigation();
 	fs->drop(); // 1 reference held by `g_menumgr`
 }
 
@@ -357,6 +390,16 @@ void GameFormSpec::showPlayerInventory(const std::string *fs_override)
 
 void GameFormSpec::showPauseMenu()
 {
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (isBlockyDesktop()) {
+		GUIFormSpecMenu::create(m_formspec, m_client, m_rendering_engine->get_gui_env(),
+				new FormspecFormSource(Workstation::pauseForm()),
+				new HardcodedPauseFormspecHandler(), "", m_client->getSoundManager());
+		m_formspec->doPause = true;
+		m_formspec->enableDesktopNavigation();
+		return;
+	}
+#endif
 	std::string control_text;
 
 	if (g_touchcontrols) {
@@ -534,6 +577,12 @@ bool GameFormSpec::handleCallbacks()
 	if (g_gamecallback->disconnect_requested) {
 		g_gamecallback->disconnect_requested = false;
 		return false;
+	}
+
+	// Wait until the pause button's exit event has finished closing the form.
+	if (g_gamecallback->inventory_requested) {
+		g_gamecallback->inventory_requested = false;
+		showPlayerInventory(nullptr);
 	}
 
 	if (g_gamecallback->settings_requested) {

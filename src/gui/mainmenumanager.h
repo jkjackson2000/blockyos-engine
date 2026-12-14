@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-14 for local menu navigation (#51).
 // Luanti
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2013 celeron55, Perttu Ahola <celeron55@gmail.com>
@@ -165,6 +166,7 @@ public:
 
 	bool disconnect_requested = false;
 	bool settings_requested = false;
+	bool inventory_requested = false;
 	bool changepassword_requested = false;
 	bool changevolume_requested = false;
 	bool touchscreenlayout_requested = false;
