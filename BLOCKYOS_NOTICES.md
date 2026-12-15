@@ -15,6 +15,15 @@ with or endorsed by the Luanti project.
 The upstream `README.md` and `LICENSE.txt` are kept unchanged. This file
 covers what BlockyOS changed and how each component is licensed.
 
+## App blocks and window layout (2026-12-14)
+
+For [BlockyOS #3](https://github.com/jkjackson2000/blockyos/issues/3),
+added the local catalog picker and tiled window view in
+`src/client/desk.cpp` and updated `src/client/workstation.{cpp,h}` and
+`src/client/CMakeLists.txt` for the v1 bridge. The game supplies original
+station art. See [MIT terms](LICENSES/BlockyOS-MIT.txt).
+The combined engine remains LGPL-2.1-or-later.
+
 ## Native chest (2026-12-14)
 
 For [BlockyOS #58](https://github.com/jkjackson2000/blockyos/issues/58),

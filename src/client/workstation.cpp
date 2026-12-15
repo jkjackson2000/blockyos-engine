@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <memory>
+#include <sstream>
 
 namespace {
 int connectLocal(const char *name)
@@ -119,6 +120,9 @@ void Workstation::disconnect()
 	for (auto &station : stations)
 		resetSurface(station);
 	ready = false;
+	catalog.clear();
+	choice.reset();
+	tiled = false;
 	received = 0;
 	buffer.clear();
 	deadline = Clock::now() + std::chrono::seconds(1);
@@ -142,6 +146,7 @@ void Workstation::leave()
 {
 	if (mode != Mode::Walking) {
 		mode = Mode::Walking;
+		selected = nullptr;
 		sendMessage(R"({"type":"focus","surface":null})");
 		input->clear();
 	}
@@ -149,6 +154,7 @@ void Workstation::leave()
 
 void Workstation::focus()
 {
+	cursor_x = cursor_y = -1;
 	// Starting foot and waiting for the seat are separate operations. A
 	// slow first frame must not consume the focus confirmation timeout.
 	deadline = Clock::now() + std::chrono::seconds(8);
@@ -168,7 +174,14 @@ bool Workstation::OnEvent(const SEvent &event)
 		input->clear();
 		return true;
 	}
-	if (mode == Mode::Walking && targeted && event.EventType == EET_MOUSE_INPUT_EVENT) {
+	if (mode == Mode::Walking && screen && !targeted && !isMenuActive() &&
+			event.EventType == EET_MOUSE_INPUT_EVENT &&
+			event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
+		pick_app = true;
+		input->clear();
+		return true;
+	}
+	if (mode == Mode::Walking && targeted && !isMenuActive() && event.EventType == EET_MOUSE_INPUT_EVENT) {
 		if (event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
 			input->clear();
 			selected = targeted;
@@ -177,7 +190,7 @@ bool Workstation::OnEvent(const SEvent &event)
 			} else {
 				deadline = Clock::now() + std::chrono::seconds(8);
 				mode = Mode::Starting;
-				if (!selected->surface) {
+				if (!selected->surface && selected->socket) {
 					int request = connectLocal(selected->socket);
 					if (request < 0)
 						leave();
@@ -204,6 +217,9 @@ bool Workstation::OnEvent(const SEvent &event)
 	if (code == KEY_ESC) {
 		if (down)
 			leave();
+	} else if (mode == Mode::Typing && code >= KEY_F6 && code <= KEY_F8) {
+		if (down)
+			arrange(code);
 	} else if (mode == Mode::Typing && code == KEY_F9) {
 		if (down) {
 			std::string size = selected->texture->getSize().Width == 800 ?
@@ -226,7 +242,7 @@ void Workstation::step(bool enabled)
 			return;
 		fd = connectLocal("bridge-0.sock");
 		deadline = Clock::now() + std::chrono::seconds(1);
-		if (fd < 0 || !sendMessage(R"({"type":"hello","version":0})"))
+		if (fd < 0 || !sendMessage(R"({"type":"hello","version":1})"))
 			return;
 	}
 	if (!active)
@@ -289,12 +305,34 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	if (size && type != "frame")
 		return false;
 	const auto &id = msg["surface"];
+	if (type == "hello")
+		return msg["version"] == 1;
+	if (type == "catalog_sync" || type == "catalog_upsert") {
+		auto store = [this](const Json::Value &entry) {
+			if (entry["app_key"].isString() && entry["name"].isString())
+				catalog[entry["app_key"].asString()] = entry["name"].asString();
+		};
+		if (type == "catalog_sync") {
+			catalog.clear();
+			for (const auto &entry : msg["entries"])
+				store(entry);
+		} else {
+			store(msg["entry"]);
+		}
+		return true;
+	}
+	if (type == "catalog_remove" && msg["app_key"].isString()) {
+		catalog.erase(msg["app_key"].asString());
+		return true;
+	}
 	if (type == "focus_changed" && id.isNull()) {
 		// Escape may have been followed by another click before the
 		// release arrived. A release ends typing, never grants focus,
 		// and cannot answer the newer request. Pending still times out.
-		if (mode == Mode::Typing)
+		if (mode == Mode::Typing) {
 			mode = Mode::Walking;
+			selected = nullptr;
+		}
 		return true;
 	}
 	if (!id.isUInt() || !id.asUInt())
@@ -307,9 +345,24 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	if (type == "surface_created") {
 		if (station)
 			return false;
+		// Rebuild the local anchor from a compositor-held token on reconnect.
+		if (msg["instance_token"].isString() && msg["app_key"].isString()) {
+			const auto token = msg["instance_token"].asString();
+			std::istringstream in(token);
+			v3s16 pos;
+			char a, b, c;
+			if (!(in >> a >> pos.X >> b >> pos.Y >> c >> pos.Z) ||
+					a != 'p' || b != ':' || c != ':' || !in.eof())
+				return false;
+			auto *app = addStation(pos, "", msg["app_key"].asString());
+			if (!app)
+				return false;
+			app->surface = id.asUInt();
+			return true;
+		}
 		// Only the compositor labels surfaces, including after a reconnect.
 		for (auto &candidate : stations) {
-			if (msg["role"] == candidate.role && !candidate.surface) {
+			if (candidate.socket && msg["role"] == candidate.role && !candidate.surface) {
 				candidate.surface = id.asUInt();
 				if (mode == Mode::Starting && selected == &candidate)
 					deadline = Clock::now() + std::chrono::seconds(8);
@@ -321,7 +374,12 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	if (!station)
 		return false;
 	const u32 surface = station->surface;
-	if (type == "frame") {
+	if (type == "pointer_position") {
+		if (station == selected && msg["x"].isInt() && msg["y"].isInt()) {
+			cursor_x = msg["x"].asInt();
+			cursor_y = msg["y"].asInt();
+		}
+	} else if (type == "frame") {
 		if (!msg["serial"].isUInt64() || !upload(*station, msg, pixels, size))
 			return false;
 		if (!sendMessage(R"({"type":"frame_ack","surface":)" + std::to_string(surface) +
@@ -365,7 +423,7 @@ bool Workstation::upload(Station &station, const Json::Value &msg, const char *p
 			driver->removeTexture(texture);
 		const bool mipmaps = driver->getTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, false);
-		const std::string name = std::string("#blockyos/") + station.role;
+		const std::string name = std::string("#blockyos/") + std::to_string(station.surface);
 		texture = driver->addTexture(dimensions, name.c_str(), video::ECF_A8R8G8B8);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, mipmaps);
 		if (!texture || texture->getSize() != dimensions ||
@@ -397,11 +455,37 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		showChest(client, pos);
 	open_chest = false;
 	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
+	auto isScreen = [](const std::string &name) {
+		return name == "blockyos:app_block" || name == "blockyos:app_store" ||
+				name == "blockyos:terminal" || name == "blockyos:browser" ||
+				name == "blockyos:agent" || name == "blockyos:claude" ||
+				name == "blockyos:codex" || name == "blockyos:editor" ||
+				name == "blockyos:monitor";
+	};
+	const auto *def = map.getNodeDefManager();
+	const auto &node = def->get(map.getNode(pos)).name;
+	if (pick_app && screen == pos && pointed.type == POINTEDTHING_NODE &&
+			isScreen(node) && ready && active && !isMenuActive())
+		showApps(client, pos, node);
+	pick_app = false;
+	screen = pointed.type == POINTEDTHING_NODE && isScreen(node) ?
+			std::optional<v3s16>(pos) : std::nullopt;
+	if (choice && !choice->app.empty()) {
+		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
+			activate(*choice);
+		choice.reset();
+	}
 	for (auto &station : stations) {
-		station.visible = map.getNodeDefManager()->get(map.getNode(station.anchor)).name ==
-				station.node;
+		if (!station.socket && !station.surface && selected != &station)
+			continue;
+		const auto block = map.getNode(station.anchor);
+		const auto &name = def->get(block).name;
+		if (station.node.empty() && isScreen(name))
+			station.node = name;
+		station.visible = !station.node.empty() && name == station.node;
+		station.dir = block.getFaceDir(def) % 4;
 		if (station.visible && pointed.type == POINTEDTHING_NODE &&
-				pointed.node_undersurface == station.anchor)
+				pos == station.anchor && (station.socket || station.surface))
 			targeted = &station;
 	}
 	if (selected && !selected->visible)
@@ -446,15 +530,17 @@ void Workstation::drawStation(const Station &station, v3s16 offset)
 	if (!texture || !station.visible)
 		return;
 	const auto center = intToFloat(station.anchor - offset, BS);
-	const float x = center.X, y = center.Y, z = center.Z - 0.502f * BS;
-	const float r = 0.46f * BS;
+	const float x = center.X, y = center.Y + BS / 32, z = center.Z - 0.502f * BS;
+	const float r = 0.375f * BS, h = 0.344f * BS;
 	const video::SColor white(255, 255, 255, 255);
-	const video::S3DVertex quad[] = {
-		{x-r, y+r, z, 0, 0, -1, white, 0, 0},
-		{x+r, y+r, z, 0, 0, -1, white, 1, 0},
-		{x+r, y-r, z, 0, 0, -1, white, 1, 1},
-		{x-r, y-r, z, 0, 0, -1, white, 0, 1},
+	video::S3DVertex quad[] = {
+		{x-r, y+h, z, 0, 0, -1, white, 0, 0},
+		{x+r, y+h, z, 0, 0, -1, white, 1, 0},
+		{x+r, y-h, z, 0, 0, -1, white, 1, 1},
+		{x-r, y-h, z, 0, 0, -1, white, 0, 1},
 	};
+	for (auto &v : quad)
+		v.Pos.rotateXZBy(-90 * station.dir, center);
 	const u16 indices[] = {0, 1, 2, 0, 2, 3};
 	video::SMaterial material;
 	material.UseMipMaps = false;
@@ -513,7 +599,7 @@ std::string Workstation::pauseForm()
 		"label[6.55,5.67;Open / type]label[9.7,5.67;Left click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
 		"label[6.55,6.87;Request close]label[9.7,6.87;Right click while walking]"
-		"label[6.55,7.47;Esc while walking opens this menu.]";
+		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
 }
 
 void Workstation::drawFocused()
@@ -534,29 +620,5 @@ void Workstation::drawFocused()
 	}
 	if (mode != Mode::Typing || !selected || !selected->texture)
 		return;
-	auto *texture = selected->texture;
-	const auto screen = driver->getScreenSize();
-	const auto size = texture->getSize();
-	const bool chat = selected == &stations[1];
-	const int bar = std::min<int>(screen.Height / 8, g_fontengine->getTextHeight() + 16);
-	const float scale = std::min(1.f, 0.9f * std::min(
-			float(screen.Width) / size.Width, float(screen.Height - bar) / size.Height));
-	const int w = size.Width * scale, h = size.Height * scale;
-	const int x = (screen.Width - w) / 2, y = (screen.Height - h + bar) / 2;
-	const video::SColor frame = chat ? video::SColor(255, 53, 39, 78) :
-			video::SColor(255, 106, 73, 42);
-	driver->draw2DRectangle(frame, {x-6, y-bar-6, x+w+6, y+h+6});
-	{
-		auto *font = g_fontengine->getFont();
-		const video::SColor mint(255, 148, 255, 206);
-		const core::rect<s32> title(x+10, y-bar-3, x+w-10, y-3);
-		const wchar_t *name = chat ? L"BlockyOS Agent" : L"Terminal";
-		font->draw(name, title, mint, false, true, &title);
-		const wchar_t *hint = L"F9  Resize     Esc  Back to world";
-		const int left = title.LowerRightCorner.X - (int)font->getDimension(hint).Width;
-		if (left > x + 28 + (int)font->getDimension(name).Width)
-			font->draw(hint, {left, y-bar-3, x+w-10, y-3},
-					video::SColor(255, 238, 228, 255), false, true, &title);
-	}
-	driver->draw2DImage(texture, {x, y, x+w, y+h}, {0, 0, (s32)size.Width, (s32)size.Height});
+	drawWindows();
 }
