@@ -8,6 +8,9 @@
 #include "irrlichttypes_bloated.h"
 #include <chrono>
 #include <optional>
+#include <deque>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,7 +19,7 @@ struct PointedThing;
 class Client;
 namespace Json { class Value; }
 
-// Two fixed Linux workstations share a single keyboard focus.
+// Linux app blocks share a single keyboard focus.
 // The lifetime of this receiver is strictly inside Game::run.
 class Workstation final : public IEventReceiver
 {
@@ -40,17 +43,37 @@ private:
 	video::IVideoDriver *driver;
 	struct Station {
 		v3s16 anchor;
-		const char *node;
+		std::string node;
 		const char *socket;
-		const char *role;
+		std::string role;
+		u8 dir = 0;
 		video::ITexture *texture = nullptr;
 		u32 surface = 0;
 		bool visible = false;
 	};
-	Station stations[2] = {
+	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
 		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},
 	};
+	std::map<std::string, std::string> catalog;
+	std::optional<v3s16> screen;
+	bool pick_app = false;
+	struct Choice {
+		v3s16 pos;
+		std::string node;
+		std::string app;
+	};
+	std::shared_ptr<Choice> choice;
+	void showApps(Client *client, v3s16 pos, const std::string &node);
+	Station *addStation(v3s16 pos, const std::string &node, const std::string &app);
+	void activate(const Choice &launch);
+	std::vector<Station *> windows();
+	std::vector<std::string> order;
+	bool tiled = false;
+	bool manual_order = false;
+	void arrange(int key);
+	void drawWindows();
+	int cursor_x = -1, cursor_y = -1;
 	std::optional<v3s16> chest;
 	bool open_chest = false;
 	void showChest(Client *client, v3s16 position);

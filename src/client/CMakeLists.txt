@@ -52,6 +52,7 @@ set(client_SRCS
 	${CMAKE_CURRENT_SOURCE_DIR}/content_mapblock.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/filecache.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/fontengine.cpp
+	$<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/desk.cpp>
 	$<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/chest.cpp>
 	$<$<PLATFORM_ID:Linux>:${CMAKE_CURRENT_SOURCE_DIR}/workstation.cpp>
 	${CMAKE_CURRENT_SOURCE_DIR}/game.cpp
