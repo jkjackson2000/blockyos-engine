@@ -3218,6 +3218,7 @@ void GUIFormSpecMenu::regenerateGui(v2u32 screensize)
 	// the parent for the parsed elements
 	mydata.current_parent = this;
 
+	m_slot_focus = false;
 	m_inventorylists.clear();
 	m_tables.clear();
 	m_checkboxes.clear();
@@ -4398,11 +4399,84 @@ bool GUIFormSpecMenu::remapClickOutside(const SEvent &event)
 	return GUIModalMenu::remapClickOutside(event);
 }
 
+// Route keyboard inventory operations through the same selection, crafting
+// and server-authorized move code as pointer input. Never click form buttons.
+bool GUIFormSpecMenu::navigateSlots(const SEvent &event)
+{
+	const auto &key = event.KeyInput;
+	if (m_inventorylists.empty() || !m_client)
+		return false;
+	if (key.Control && key.Key == KEY_KEY_F && key.PressedDown) {
+		for (const auto &field : m_fields) {
+			if (field.fname == "search") {
+				m_slot_focus = false;
+				Environment->setFocus(getElementFromId(field.fid, true));
+				return true;
+			}
+		}
+	}
+	auto *focused = Environment->getFocus();
+	if (focused && focused->getType() == gui::EGUIET_EDIT_BOX)
+		return false;
+	const int dx = (key.Key == KEY_RIGHT) - (key.Key == KEY_LEFT);
+	const int dy = (key.Key == KEY_DOWN) - (key.Key == KEY_UP);
+	if (dx || dy) {
+		if (!key.PressedDown || m_held_mouse_button != BET_OTHER)
+			return true;
+		std::vector<v2s32> slots;
+		for (auto *list : m_inventorylists)
+			list->appendSlotCenters(slots);
+		if (slots.empty())
+			return false;
+		auto next = m_slot_focus ? m_pointer : slots.front();
+		if (m_slot_focus) {
+			s32 best = std::numeric_limits<s32>::max();
+			for (const auto &pos : slots) {
+				const auto delta = pos - m_pointer;
+				const int along = delta.X * dx + delta.Y * dy;
+				const int cost = along + 3 * std::abs(delta.X * dy - delta.Y * dx);
+				if (along > 0 && cost < best) {
+					best = cost;
+					next = pos;
+				}
+			}
+		}
+		m_pointer = next;
+		m_show_focus = false;
+		m_slot_focus = true;
+		Environment->setFocus(this);
+		for (auto *list : m_inventorylists)
+			list->setHoveredIndex(list->getItemIndexAtPos(next));
+		return true;
+	}
+	if (!m_slot_focus || (key.Key != KEY_RETURN && key.Key != KEY_SPACE))
+		return false;
+	if (key.PressedDown && getItemAtPos(m_pointer).isValid()) {
+		const bool split = key.Key == KEY_SPACE;
+		SEvent click{};
+		click.EventType = EET_MOUSE_INPUT_EVENT;
+		click.MouseInput.X = m_pointer.X;
+		click.MouseInput.Y = m_pointer.Y;
+		click.MouseInput.Shift = key.Shift;
+		click.MouseInput.Event = split ? EMIE_RMOUSE_PRESSED_DOWN : EMIE_LMOUSE_PRESSED_DOWN;
+		OnEvent(click);
+		click.MouseInput.Event = split ? EMIE_RMOUSE_LEFT_UP : EMIE_LMOUSE_LEFT_UP;
+		OnEvent(click);
+	}
+	return true;
+}
+
 bool GUIFormSpecMenu::preprocessEvent(const SEvent& event)
 {
 	// This must be done first so that GUIModalMenu can set m_pointer_type
 	// correctly.
 	if (GUIModalMenu::preprocessEvent(event))
+		return true;
+
+	if (event.EventType == EET_MOUSE_INPUT_EVENT || event.EventType == EET_TOUCH_INPUT_EVENT ||
+			(event.EventType == EET_KEY_INPUT_EVENT && event.KeyInput.Key == KEY_TAB))
+		m_slot_focus = false;
+	if (event.EventType == EET_KEY_INPUT_EVENT && navigateSlots(event))
 		return true;
 
 	// Handle keyboard and touch input to show/hide focus outline

@@ -378,6 +378,8 @@ protected:
 	// we can control cases when the formspec is shown intentionally.
 	bool m_is_form_regenerated = true;
 
+	bool navigateSlots(const SEvent &event);
+	bool m_slot_focus = false;
 	std::vector<GUIInventoryList *> m_inventorylists;
 	std::vector<ListRingSpec> m_inventory_rings;
 	std::unordered_map<std::string, bool> field_enter_after_edit;

@@ -114,13 +114,13 @@
 #    (Note: The actual meaning might vary on a per-game basis.)
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_dig = KEY_LBUTTON|GAMEPAD_AXIS_PLUS_5
+# keymap_dig = KEY_LBUTTON|SYSTEM_SCANCODE_10|GAMEPAD_AXIS_PLUS_5
 
 #    Key for placing an item/block or for using something.
 #    (Note: The actual meaning might vary on a per-game basis.)
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_place = KEY_RBUTTON|GAMEPAD_AXIS_PLUS_4
+# keymap_place = KEY_RBUTTON|SYSTEM_SCANCODE_9|GAMEPAD_AXIS_PLUS_4
 
 #    Open inventory
 #    See https://docs.luanti.org/for-players/controls/
@@ -241,22 +241,22 @@
 #    Look left
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_camera_yaw_left = GAMEPAD_AXIS_MINUS_2
+# keymap_camera_yaw_left = SYSTEM_SCANCODE_80|GAMEPAD_AXIS_MINUS_2
 
 #    Look right
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_camera_yaw_right = GAMEPAD_AXIS_PLUS_2
+# keymap_camera_yaw_right = SYSTEM_SCANCODE_79|GAMEPAD_AXIS_PLUS_2
 
 #    Look up
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_camera_pitch_up = GAMEPAD_AXIS_MINUS_3
+# keymap_camera_pitch_up = SYSTEM_SCANCODE_82|GAMEPAD_AXIS_MINUS_3
 
 #    Look down
 #    See https://docs.luanti.org/for-players/controls/
 #    type: key
-# keymap_camera_pitch_down = GAMEPAD_AXIS_PLUS_3
+# keymap_camera_pitch_down = SYSTEM_SCANCODE_81|GAMEPAD_AXIS_PLUS_3
 
 #    Toggle HUD
 #    See https://docs.luanti.org/for-players/controls/

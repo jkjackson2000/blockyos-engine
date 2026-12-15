@@ -183,11 +183,11 @@ keymap_sneak (Sneak) key SYSTEM_SCANCODE_225|GAMEPAD_BUTTON_1
 
 #    Key for digging, punching or using something.
 #    (Note: The actual meaning might vary on a per-game basis.)
-keymap_dig (Dig/punch/use) key KEY_LBUTTON|GAMEPAD_AXIS_PLUS_5
+keymap_dig (Dig/punch/use) key KEY_LBUTTON|SYSTEM_SCANCODE_10|GAMEPAD_AXIS_PLUS_5
 
 #    Key for placing an item/block or for using something.
 #    (Note: The actual meaning might vary on a per-game basis.)
-keymap_place (Place/use) key KEY_RBUTTON|GAMEPAD_AXIS_PLUS_4
+keymap_place (Place/use) key KEY_RBUTTON|SYSTEM_SCANCODE_9|GAMEPAD_AXIS_PLUS_4
 
 keymap_inventory (Open inventory) key SYSTEM_SCANCODE_8|GAMEPAD_BUTTON_3
 
@@ -240,10 +240,10 @@ keymap_drop (Drop item) key SYSTEM_SCANCODE_20|GAMEPAD_BUTTON_12
 
 keymap_zoom (Zoom) key SYSTEM_SCANCODE_29|GAMEPAD_BUTTON_11
 
-keymap_camera_yaw_left (Look left) key GAMEPAD_AXIS_MINUS_2
-keymap_camera_yaw_right (Look right) key GAMEPAD_AXIS_PLUS_2
-keymap_camera_pitch_up (Look up) key GAMEPAD_AXIS_MINUS_3
-keymap_camera_pitch_down (Look down) key GAMEPAD_AXIS_PLUS_3
+keymap_camera_yaw_left (Look left) key SYSTEM_SCANCODE_80|GAMEPAD_AXIS_MINUS_2
+keymap_camera_yaw_right (Look right) key SYSTEM_SCANCODE_79|GAMEPAD_AXIS_PLUS_2
+keymap_camera_pitch_up (Look up) key SYSTEM_SCANCODE_82|GAMEPAD_AXIS_MINUS_3
+keymap_camera_pitch_down (Look down) key SYSTEM_SCANCODE_81|GAMEPAD_AXIS_PLUS_3
 
 keymap_toggle_hud (Toggle HUD) key SYSTEM_SCANCODE_58
 

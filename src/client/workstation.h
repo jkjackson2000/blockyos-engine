@@ -28,7 +28,7 @@ public:
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
-	bool capturesInput() const { return mode != Mode::Walking; }
+	bool capturesInput() const { return palette || mode != Mode::Walking; }
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void drawBlock(v3s16 offset);
 	void drawFocused();
@@ -67,6 +67,20 @@ private:
 	void showApps(Client *client, v3s16 pos, const std::string &node);
 	Station *addStation(v3s16 pos, const std::string &node, const std::string &app);
 	void activate(const Choice &launch);
+	void openStation(Station &station);
+	struct Row {
+		std::string title, keys, app;
+	};
+	bool palette = false, super = false, guide = false;
+	std::vector<Row> rows;
+	std::string query, message, pending_app;
+	size_t cursor = 0;
+	void listCommands(bool exact = false);
+	static std::string binding(const std::string &setting, bool keyboard_only = false);
+	static bool isScreen(const std::string &name);
+	bool shortcut(const SEvent &event, int code);
+	void launchShortcut(Client *client, const std::string &app);
+	void drawPalette();
 	std::vector<Station *> windows();
 	std::vector<std::string> order;
 	bool tiled = false;

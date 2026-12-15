@@ -106,6 +106,7 @@ public:
 
 	// returns -1 if no item is at pos p
 	s32 getItemIndexAtPos(v2s32 p) const;
+	void appendSlotCenters(std::vector<v2s32> &positions) const;
 
 private:
 	InventoryManager *m_invmgr;

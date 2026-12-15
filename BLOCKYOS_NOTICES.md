@@ -15,6 +15,17 @@ with or endorsed by the Luanti project.
 The upstream `README.md` and `LICENSE.txt` are kept unchanged. This file
 covers what BlockyOS changed and how each component is licensed.
 
+## Keyboard navigation (2026-12-15)
+
+For [BlockyOS #51](https://github.com/jkjackson2000/blockyos/issues/51),
+the [MIT-licensed](LICENSES/BlockyOS-MIT.txt) workstation adds a local
+app launcher, searchable shortcuts and chest hints in `src/client/desk.cpp`,
+`workstation.{cpp,h}` and `chest.cpp`. Changed the default bindings in
+`src/defaultsettings.cpp`, `builtin/settingtypes.txt` and `minetest.conf.example`.
+Added keyboard slot navigation to `src/gui/guiFormSpecMenu.{cpp,h}` and
+`src/gui/guiInventoryList.{cpp,h}` under the existing LGPL-2.1-or-later terms.
+The combined engine remains LGPL-2.1-or-later.
+
 ## App blocks and window layout (2026-12-14)
 
 For [BlockyOS #3](https://github.com/jkjackson2000/blockyos/issues/3),

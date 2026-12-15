@@ -3,6 +3,8 @@
 
 #include "workstation.h"
 #include "client.h"
+#include "clientmap.h"
+#include "nodedef.h"
 #include "inputhandler.h"
 #include "fontengine.h"
 #include "gui/guiFormSpecMenu.h"
@@ -300,4 +302,213 @@ void Workstation::drawWindows()
 	const core::rect<s32> help(sw/2-r, sh-bar-8, sw/2+r, sh-8);
 	driver->draw2DRectangle(video::SColor(246, 25, 50, 41), help);
 	font->draw(hint, help, cream, true, true, &help);
+}
+
+namespace {
+struct Shortcut {
+	int code;
+	const char *keys;
+	const char *app;
+};
+constexpr Shortcut shortcuts[] = {
+	{KEY_ENTER, "Super+Enter", "terminal"},
+	{KEY_A, "Super+Shift+A", "agent"},
+	{KEY_B, "Super+Shift+B", "browser"},
+	{KEY_N, "Super+Shift+N", "editor"},
+	{KEY_F, "Super+Shift+F", "files"},
+	{KEY_M, "Super+Shift+M", "monitor"},
+};
+}
+
+void Workstation::listCommands(bool exact)
+{
+	rows.clear();
+	cursor = 0;
+	message.clear();
+	auto add = [&](Row row) {
+		if (exact && row.app != query)
+			return;
+		if (lowercase(row.title + " " + row.keys + " " + row.app).find(lowercase(query))
+				!= std::string::npos)
+			rows.push_back(std::move(row));
+	};
+	if (guide) {
+		add({"Search installed apps", "Tab / Super+Space", ""});
+		add({"Search shortcuts", "Super+K / Ctrl+K", ""});
+		auto key = [](const char *action) { return binding(std::string("keymap_") + action, true); };
+		add({"Open targeted app or chest", "Enter / " + key("place"), ""});
+		add({"Walk", key("forward") + " " + key("left") + " " + key("backward") + " " + key("right"), ""});
+		add({"Look", key("camera_yaw_left") + " " + key("camera_pitch_up") + " " +
+				key("camera_pitch_down") + " " + key("camera_yaw_right"), ""});
+		add({"Jump / sneak", key("jump") + " / " + key("sneak"), ""});
+		add({"Sprint forward", key("aux1") + "+" + key("forward"), ""});
+		add({"Inventory and crafting", key("inventory"), ""});
+		add({"Search inventory", "Ctrl+F", ""});
+		add({"Select slots / transfer stack", "Arrows / Shift+Enter", ""});
+		add({"Pick up or put down / split", "Enter / Space", ""});
+		add({"Dig / place or use", key("dig") + " / " + key("place"), ""});
+		add({"Drop one / drop stack", key("drop") + " / " + key("aux1") + "+" + key("drop"), ""});
+		add({"Select hotbar / change view", "1-9 / " + key("camera_mode"), ""});
+		add({"Request close on targeted screen", "Super+W", ""});
+		add({"Swap / switch / tile / resize app", "F6 / F7 / F8 / F9", ""});
+		add({"Walk / pause and settings", "Esc", ""});
+		add({"Essentials or Full in Terminal", "blockyos-profile", ""});
+		add({"Choose agent in Terminal", "blockyos-agent --choose", ""});
+	}
+	for (auto &entry : catalog) {
+		std::string keys;
+		for (auto &shortcut : shortcuts)
+			if (entry.first == shortcut.app)
+				keys = shortcut.keys;
+		if (!guide || !keys.empty())
+			add({caption(entry.second), keys, entry.first});
+	}
+}
+
+bool Workstation::shortcut(const SEvent &event, int code)
+{
+	const auto &key = event.KeyInput;
+	if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
+		super = key.PressedDown;
+		return true;
+	}
+	if (!key.PressedDown)
+		return palette;
+	if (!palette) {
+		bool exact = false;
+		if (code == KEY_TAB || (super && code == KEY_SPACE) ||
+				((super || key.Control) && code == KEY_K)) {
+			guide = code == KEY_K;
+			query.clear();
+		} else {
+			if (!super)
+				return false;
+			for (auto &shortcut : shortcuts) {
+				if (code != shortcut.code || key.Shift != (code != KEY_ENTER))
+					continue;
+				if (code == KEY_ENTER || code == KEY_A) {
+					pending_app = shortcut.app;
+					input->clear();
+					return true;
+				}
+				// The direct session requires a physical confirmation for a new app.
+				guide = false;
+				query = shortcut.app;
+				exact = true;
+				palette = true;
+				break;
+			}
+			if (!palette)
+				return code != KEY_W || !targeted || !targeted->surface;
+		}
+		palette = true;
+		input->clear();
+		listCommands(exact);
+		if (exact && rows.empty())
+			message = "Unavailable. Use blockyos-profile in Terminal.";
+		return true;
+	}
+	if (code == KEY_ESC) {
+		palette = false;
+		input->clear();
+	} else if (code == KEY_TAB) {
+		guide = !guide;
+		query.clear();
+		listCommands();
+	} else if (code == KEY_UP || code == KEY_DOWN) {
+		if (!rows.empty())
+			cursor = (cursor + (code == KEY_UP ? rows.size() - 1 : 1)) % rows.size();
+	} else if (code == KEY_ENTER) {
+		if (cursor < rows.size() && !rows[cursor].app.empty()) {
+			pending_app = rows[cursor].app;
+			palette = false;
+		}
+	} else if (code == KEY_BACKSPACE && !query.empty()) {
+		query.pop_back();
+		listCommands();
+	} else if (key.Char >= 32 && key.Char <= 126 && query.size() < 36 && !key.Control) {
+		query += char(key.Char);
+		listCommands();
+	}
+	return true;
+}
+
+void Workstation::launchShortcut(Client *client, const std::string &app)
+{
+	// Only local keyboard input chooses the role. A loaded node can supply
+	// an empty display, never an executable, command, or permission.
+	for (auto &s : stations) {
+		if (s.role == app && s.visible && (s.surface || s.socket)) {
+			openStation(s);
+			return;
+		}
+	}
+	auto &map = client->getEnv().getClientMap();
+	auto use = [&](v3s16 pos) {
+		for (auto &s : stations)
+			if (s.anchor == pos && (s.surface || s.socket))
+				return false;
+		const auto &node = map.getNodeDefManager()->get(map.getNode(pos)).name;
+		const auto role = app == "agent:codex" || app == "agent:claude" ? app.substr(6) : app;
+		if (!isScreen(node) || (node != "blockyos:app_block" &&
+				node != "blockyos:app_store" && node != "blockyos:" + role))
+			return false;
+		activate({pos, node, app});
+		return mode != Mode::Walking;
+	};
+	if (catalog.count(app)) {
+		if (screen && !targeted && use(*screen))
+			return;
+		for (v3s16 pos : {v3s16(0,2,3), v3s16(1,2,3), v3s16(2,2,3), v3s16(0,1,3)})
+			if (use(pos))
+				return;
+	}
+	palette = true;
+	guide = false;
+	listCommands();
+	message = catalog.count(app) ? "Aim at an empty App Block or return to the desk." :
+			"App unavailable. Review installed tools in Terminal.";
+}
+
+void Workstation::drawPalette()
+{
+	const auto screen = driver->getScreenSize();
+	auto *font = g_fontengine->getFont();
+	const int line = g_fontengine->getTextHeight() + 16;
+	const int visible = std::clamp(int(screen.Height) / line - 5, 1, 9);
+	const int width = std::min(40 * int(g_fontengine->getTextHeight()), int(screen.Width) - 20);
+	const int height = (visible + 4) * line;
+	const int x = (int(screen.Width) - width) / 2, y = (int(screen.Height) - height) / 2;
+	const video::SColor cream(255, 255, 245, 215), gold(255, 239, 174, 79);
+	const video::SColor mint(255, 191, 234, 142), ink(255, 25, 50, 41);
+	driver->draw2DRectangle({140, 9, 17, 16}, {0, 0, int(screen.Width), int(screen.Height)});
+	driver->draw2DRectangle(gold, {x-4,y-4,x+width+4,y+height+4});
+	driver->draw2DRectangle(ink, {x,y,x+width,y+height});
+	auto label = [&](int row, const std::string &text, video::SColor color, bool right = false) {
+		auto wide = utf8_to_wide(text);
+		int left = right ? std::max(x+16, x+width-16-int(font->getDimension(wide.c_str()).Width)) : x+16;
+		core::rect<s32> rect(left, y+row*line, x+width-12, y+(row+1)*line);
+		font->draw(wide.c_str(), rect, color, false, true, &rect);
+	};
+	label(0, guide ? "BlockyOS   /   Keyboard shortcuts" : "BlockyOS   /   Applications", mint);
+	label(0, to_string(rows.empty() ? 0 : cursor+1) + " / " + to_string(rows.size()), gold, true);
+	driver->draw2DRectangle({255, 73, 48, 31}, {x+8,y+line,x+width-8,y+2*line});
+	label(1, query.empty() ? "Type to search..." : query + "_", cream);
+	const size_t first = cursor / visible * visible;
+	for (size_t i = first; i < rows.size() && i < first+visible; ++i) {
+		const int r = int(i-first)+2;
+		if (i == cursor)
+			driver->draw2DRectangle({255, 79, 115, 53}, {x+8,y+r*line,x+width-8,y+(r+1)*line});
+		label(r, rows[i].title, cream);
+		label(r, rows[i].keys, gold, true);
+	}
+	if (rows.empty())
+		label(2, "No matches. Backspace edits your search.", cream);
+	label(visible+2, !message.empty() ? message : guide ?
+			"Type to filter      Up / Down   Browse      Esc   Walk" :
+			cursor < rows.size() &&
+			rows[cursor].app.rfind("agent", 0) == 0 ?
+			"Agent can read files and run commands as you." :
+			"Up / Down   Select      Enter   Open app      Esc   Walk", mint);
+	label(visible+3, guide ? "Tab   Search apps" : "Tab   Keyboard shortcuts", gold);
 }

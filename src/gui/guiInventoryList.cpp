@@ -285,3 +285,19 @@ s32 GUIInventoryList::getItemIndexAtPos(v2s32 p) const
 
 	return -1;
 }
+
+void GUIInventoryList::appendSlotCenters(std::vector<v2s32> &positions) const
+{
+	auto *inv = m_invmgr->getInventory(m_inventoryloc);
+	auto *list = inv ? inv->getList(m_listname) : nullptr;
+	if (!list || m_geom.X <= 0 || m_geom.Y <= 0)
+		return;
+	const int end = std::min<s64>(s64(m_geom.X) * m_geom.Y,
+			s64(list->getSize()) - m_start_item_i);
+	for (int i = 0; i < end; ++i) {
+		v2s32 offset((i % m_geom.X) * m_slot_spacing.X, (i / m_geom.X) * m_slot_spacing.Y);
+		const auto center = AbsoluteRect.UpperLeftCorner + offset + m_slot_size / 2;
+		if (getItemIndexAtPos(center) != -1)
+			positions.push_back(center);
+	}
+}

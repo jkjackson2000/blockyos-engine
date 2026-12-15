@@ -120,6 +120,8 @@ void Workstation::disconnect()
 	for (auto &station : stations)
 		resetSurface(station);
 	ready = false;
+	palette = super = false;
+	pending_app.clear();
 	catalog.clear();
 	choice.reset();
 	tiled = false;
@@ -163,44 +165,59 @@ void Workstation::focus()
 			R"(,"request":)" + std::to_string(++focus_request) + "}");
 }
 
+void Workstation::openStation(Station &station)
+{
+	input->clear();
+	super = false;
+	selected = &station;
+	if (station.texture) {
+		focus();
+		return;
+	}
+	deadline = Clock::now() + std::chrono::seconds(8);
+	mode = Mode::Starting;
+	if (!station.surface && station.socket) {
+		int request = connectLocal(station.socket);
+		if (request < 0)
+			leave();
+		else
+			close(request);
+	}
+}
+
 bool Workstation::OnEvent(const SEvent &event)
 {
-	if (!ready || !active || !device->isWindowFocused())
+	if (!ready || !active || !device->isWindowFocused() || isMenuActive())
 		return previous->OnEvent(event);
-	if (mode == Mode::Walking && chest && !isMenuActive() &&
-			event.EventType == EET_MOUSE_INPUT_EVENT &&
-			event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) {
-		open_chest = true;
-		input->clear();
-		return true;
-	}
-	if (mode == Mode::Walking && screen && !targeted && !isMenuActive() &&
-			event.EventType == EET_MOUSE_INPUT_EVENT &&
-			event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
-		pick_app = true;
-		input->clear();
-		return true;
-	}
-	if (mode == Mode::Walking && targeted && !isMenuActive() && event.EventType == EET_MOUSE_INPUT_EVENT) {
-		if (event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN) {
+	if (mode == Mode::Walking) {
+		const bool keyboard = event.EventType == EET_KEY_INPUT_EVENT;
+		const int code = keyboard ? evdev(event.KeyInput.SystemKeyCode) : 0;
+		if (keyboard && shortcut(event, code))
+			return true;
+		const bool mouse = event.EventType == EET_MOUSE_INPUT_EVENT;
+		if (palette && (mouse || event.EventType == EET_STRING_INPUT_EVENT))
+			return true;
+		const bool enter = keyboard && event.KeyInput.PressedDown && code == KEY_ENTER;
+		const bool use = keyboard && event.KeyInput.PressedDown &&
+				keySettingHasMatch("keymap_place", KeyPress(event.KeyInput));
+		const bool left = mouse && event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN;
+		const bool right = mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN;
+		if (chest && (right || enter || use)) {
+			open_chest = true;
 			input->clear();
-			selected = targeted;
-			if (selected->texture) {
-				focus();
-			} else {
-				deadline = Clock::now() + std::chrono::seconds(8);
-				mode = Mode::Starting;
-				if (!selected->surface && selected->socket) {
-					int request = connectLocal(selected->socket);
-					if (request < 0)
-						leave();
-					else
-						close(request);
-				}
-			}
 			return true;
 		}
-		if (event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN && targeted->surface) {
+		if (targeted && (left || enter || use)) {
+			openStation(*targeted);
+			return true;
+		}
+		if (screen && (left || enter || use)) {
+			pick_app = true;
+			input->clear();
+			return true;
+		}
+		if (targeted && targeted->surface && (right || (super && code == KEY_W &&
+				event.KeyInput.PressedDown))) {
 			sendMessage(R"({"type":"close","surface":)" + std::to_string(targeted->surface) + "}");
 			return true;
 		}
@@ -245,8 +262,11 @@ void Workstation::step(bool enabled)
 		if (fd < 0 || !sendMessage(R"({"type":"hello","version":1})"))
 			return;
 	}
-	if (!active)
+	if (!active) {
+		super = palette = false;
+		pending_app.clear();
 		leave();
+	}
 	if (fd >= 0 && !receive())
 		disconnect();
 	// Prefer an acknowledgement already waiting on a slow rendering tick.
@@ -442,6 +462,15 @@ bool Workstation::upload(Station &station, const Json::Value &msg, const char *p
 	return true;
 }
 
+bool Workstation::isScreen(const std::string &name)
+{
+	return name == "blockyos:app_block" || name == "blockyos:app_store" ||
+			name == "blockyos:terminal" || name == "blockyos:browser" ||
+			name == "blockyos:agent" || name == "blockyos:claude" ||
+			name == "blockyos:codex" || name == "blockyos:editor" ||
+			name == "blockyos:monitor";
+}
+
 void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
@@ -455,13 +484,6 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		showChest(client, pos);
 	open_chest = false;
 	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
-	auto isScreen = [](const std::string &name) {
-		return name == "blockyos:app_block" || name == "blockyos:app_store" ||
-				name == "blockyos:terminal" || name == "blockyos:browser" ||
-				name == "blockyos:agent" || name == "blockyos:claude" ||
-				name == "blockyos:codex" || name == "blockyos:editor" ||
-				name == "blockyos:monitor";
-	};
 	const auto *def = map.getNodeDefManager();
 	const auto &node = def->get(map.getNode(pos)).name;
 	if (pick_app && screen == pos && pointed.type == POINTEDTHING_NODE &&
@@ -474,6 +496,11 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
 			activate(*choice);
 		choice.reset();
+	}
+	if (!pending_app.empty()) {
+		if (ready && active && mode == Mode::Walking && !isMenuActive())
+			launchShortcut(client, pending_app);
+		pending_app.clear();
 	}
 	for (auto &station : stations) {
 		if (!station.socket && !station.surface && selected != &station)
@@ -549,11 +576,11 @@ void Workstation::drawStation(const Station &station, v3s16 offset)
 	driver->drawVertexPrimitiveList(quad, 4, indices, 2);
 }
 
-static std::string binding(const std::string &setting)
+std::string Workstation::binding(const std::string &setting, bool keyboard_only)
 {
 	for (const auto &key : getKeySetting(setting)) {
 		if (key.getSourceType() == KeyPress::InputSourceType::KEYBOARD ||
-				key.getSourceType() == KeyPress::InputSourceType::MOUSE)
+				(!keyboard_only && key.getSourceType() == KeyPress::InputSourceType::MOUSE))
 			return key.name();
 	}
 	return "Unbound";
@@ -596,9 +623,9 @@ std::string Workstation::pauseForm()
 		"label[6.55,2.92;Sprint / view]label[9.7,2.92;" + key("keymap_aux1") + "  /  " + key("keymap_camera_mode") + "]"
 		"label[6.55,3.52;Select / drop]label[9.7,3.52;1-9 or scroll  /  " + key("keymap_drop") + "]"
 		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
-		"label[6.55,5.67;Open / type]label[9.7,5.67;Left click]"
+		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Left click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
-		"label[6.55,6.87;Request close]label[9.7,6.87;Right click while walking]"
+		"label[6.55,6.87;Request close]label[9.7,6.87;Super+W / Right click]"
 		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
 }
 
@@ -606,9 +633,13 @@ void Workstation::drawFocused()
 {
 	if (isMenuActive())
 		return;
+	if (palette) {
+		drawPalette();
+		return;
+	}
 	if (mode == Mode::Walking) {
 		auto *font = g_fontengine->getFont();
-		const auto hint = utf8_to_wide(binding("keymap_inventory") + "  Inventory     Esc  Controls & settings");
+		const auto hint = utf8_to_wide(binding("keymap_inventory") + "  Inventory     Tab  Apps     Super+K  Keys     Esc  Pause");
 		const auto size = font->getDimension(hint.c_str());
 		const int right = driver->getScreenSize().Width - 14;
 		if (right > (int)size.Width + 40) {
