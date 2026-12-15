@@ -334,8 +334,7 @@ public:
 					"list[context;main;2,1.5;9,3;]"
 					"style_type[label;font=bold]label[2,5.5;Inventory]"
 					"style_type[label;font=normal]"
-					"label[5.1,5.5;Shift+click or Shift+Enter moves a stack]"
-					"label[2,10.85;Empty the chest before digging it up.]"
+					"label[4.5,5.5;Shift+click or Shift+Enter to transfer   /   Empty before digging]"
 					"list[current_player;main;2,6;9,4;]listring[]";
 		} else {
 			auto dir = utf8_to_wide("Home" + path.substr(1));
