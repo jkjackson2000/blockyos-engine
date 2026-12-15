@@ -28,7 +28,7 @@ public:
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
-	bool capturesInput() const { return palette || mode != Mode::Walking; }
+	bool capturesInput() const { return closing || palette || mode != Mode::Walking; }
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void drawBlock(v3s16 offset);
 	void drawFocused();
@@ -51,6 +51,7 @@ private:
 		u32 surface = 0;
 		bool visible = false;
 		v2s32 layout_size{};
+		bool save_requested = false;
 	};
 	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
@@ -94,6 +95,12 @@ private:
 	bool shortcut(const SEvent &event, int code);
 	void launchShortcut(Client *client, const std::string &app);
 	void drawPalette();
+	Station *closing = nullptr;
+	bool resume_on_cancel = false;
+	int close_choice = 0;
+	void promptClose(Station &station);
+	void closeKey(int code, bool shift);
+	void drawClose();
 	std::vector<Station *> windows();
 	std::vector<std::string> order;
 	bool tiled = false;

@@ -37,6 +37,43 @@ string caption(const string &name)
 	return wide_to_utf8(text);
 }
 
+// Recessed edges and a lit upper lip match the in-world wooden inventory.
+void panel(video::IVideoDriver *driver, core::rect<s32> r, video::SColor face)
+{
+	const int l = r.UpperLeftCorner.X, t = r.UpperLeftCorner.Y;
+	const int b = r.LowerRightCorner.Y, right = r.LowerRightCorner.X;
+	driver->draw2DRectangle({255, 34, 19, 17}, r);
+	driver->draw2DRectangle({255, 232, 169, 84}, {l+2,t+2,right-2,b-2});
+	driver->draw2DRectangle({255, 100, 52, 30}, {l+5,t+5,right-2,b-2});
+	driver->draw2DRectangle(face, {l+5,t+5,right-5,b-5});
+}
+
+void plank(video::IVideoDriver *driver, int x, int y, int width, int height)
+{
+	const int unit = std::max(1, height/14);
+	driver->draw2DRectangle({255, 100, 55, 29}, {x,y,x+width,y+height});
+	for (int i = 0; i < 3; ++i) {
+		const int top = y + (3*i+2)*unit;
+		const int len = (4 + (i*7)%9)*unit;
+		driver->draw2DRectangle({255, 118, 65, 33}, {x,top,x+len,top+unit});
+		driver->draw2DRectangle({255, 118, 65, 33}, {x+width-len,top,x+width,top+unit});
+	}
+	for (int left : {x+2*unit, x+width-5*unit}) {
+		const int top = y+height/2-unit;
+		driver->draw2DRectangle({255, 54, 30, 23}, {left,top,left+3*unit,top+3*unit});
+		driver->draw2DRectangle({255, 245, 190, 100}, {left,top,left+2*unit,top+2*unit});
+	}
+}
+
+void highlight(video::IVideoDriver *driver, core::rect<s32> r)
+{
+	const int l = r.UpperLeftCorner.X, t = r.UpperLeftCorner.Y;
+	const int b = r.LowerRightCorner.Y, right = r.LowerRightCorner.X;
+	driver->draw2DRectangle({255, 202, 228, 145}, r);
+	driver->draw2DRectangle({255, 42, 74, 41}, {l+2,t+2,right,b});
+	driver->draw2DRectangle({255, 79, 115, 53}, {l+2,t+2,right-2,b-3});
+}
+
 // Only the authenticated client's menu can choose a catalog entry. No node
 // metadata, Lua form responses, titles or executable paths are inputs here.
 class Picker final : public TextDest {
@@ -291,7 +328,7 @@ void Workstation::drawWindows()
 		driver->draw2DRectangle(ink, {x-7, y-bar-7, x+w+7, y+h+7});
 		driver->draw2DRectangle(current ? gold : video::SColor(255, 120, 83, 57),
 				{x-5, y-bar-5, x+w+5, y+h+5});
-		driver->draw2DRectangle(video::SColor(255, 47, 36, 28),
+		driver->draw2DRectangle(video::SColor(255, 76, 43, 26),
 				{x-3, y-bar-3, x+w+3, y+h+3});
 		driver->draw2DRectangle(current ? mint : ink, {x+8, y-bar/2-5, x+18, y-bar/2+5});
 		auto app = catalog.find(s.role);
@@ -310,11 +347,13 @@ void Workstation::drawWindows()
 		}
 	}
 	const wchar_t *hint = tiled ?
-			L"F6  Swap     F7  Next     F8  Solo     F9  Resize     Esc  Walk" :
-			L"F6  Swap     F7  Next     F8  Tile     F9  Resize     Esc  Walk";
+			L"F6  Swap     F7  Next     F8  Solo     F9  Resize     F10  Close     Esc  Walk" :
+			L"F6  Swap     F7  Next     F8  Tile     F9  Resize     F10  Close     Esc  Walk";
+	if (selected->save_requested)
+		hint = L"Still open.  Ctrl+[  then  :w name.txt  and Enter to save";
 	const int r = std::min(sw / 2, (int)font->getDimension(hint).Width / 2 + 18);
 	const core::rect<s32> help(sw/2-r, sh-bar-8, sw/2+r, sh-8);
-	driver->draw2DRectangle(video::SColor(246, 25, 50, 41), help);
+	panel(driver, help, {255, 64, 37, 24});
 	font->draw(hint, help, cream, true, true, &help);
 }
 
@@ -368,7 +407,8 @@ void Workstation::listCommands(bool exact)
 		add({"Dig / place or use", key("dig") + " / " + key("place"), ""});
 		add({"Drop one / drop stack", key("drop") + " / " + key("aux1") + "+" + key("drop"), ""});
 		add({"Select hotbar / change view", "1-9 / " + key("camera_mode"), ""});
-		add({"Request close on targeted screen", "Super+W", ""});
+		add({"Close targeted / focused app", "Super+W / F10", ""});
+		add({"Save, discard or cancel close", "Arrows / Enter / Esc", ""});
 		add({"Swap / switch / tile / resize app", "F6 / F7 / F8 / F9", ""});
 		add({"Walk / pause and settings", "Esc", ""});
 		add({"Essentials or Full in Terminal", "blockyos-profile", ""});
@@ -393,6 +433,11 @@ bool Workstation::shortcut(const SEvent &event, int code)
 	const auto &key = event.KeyInput;
 	if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
 		super = key.PressedDown;
+		return true;
+	}
+	if (closing) {
+		if (key.PressedDown)
+			closeKey(code, key.Shift);
 		return true;
 	}
 	if (!key.PressedDown)
@@ -447,8 +492,9 @@ bool Workstation::shortcut(const SEvent &event, int code)
 			} else if (code == KEY_ENTER) {
 				pending_app = block_app;
 			} else if (super && code == KEY_W && block.surface) {
-				sendMessage(R"({"type":"close","surface":)" + to_string(block.surface) + "}");
-				message = "Close requested. Enter to check the app.";
+				auto *s = occupant(block.pos);
+				if (s && s->surface == block.surface)
+					promptClose(*s);
 			}
 		}
 		return true;
@@ -610,11 +656,12 @@ void Workstation::drawPalette()
 	const video::SColor cream(255, 255, 245, 215), gold(255, 239, 174, 79);
 	const video::SColor mint(255, 191, 234, 142), ink(255, 25, 50, 41);
 	driver->draw2DRectangle({140, 9, 17, 16}, {0, 0, int(screen.Width), int(screen.Height)});
-	driver->draw2DRectangle(gold, {x-4,y-4,x+width+4,y+height+4});
-	driver->draw2DRectangle(ink, {x,y,x+width,y+height});
+	panel(driver, {x-7,y-7,x+width+7,y+height+7}, ink);
+	plank(driver, x, y, width, line);
 	auto label = [&](int row, const std::string &text, video::SColor color, bool right = false) {
 		auto wide = utf8_to_wide(text);
-		int left = right ? std::max(x+16, x+width-16-int(font->getDimension(wide.c_str()).Width)) : x+16;
+		const int pad = row == 0 ? line/2 : 16;
+		int left = right ? std::max(x+pad, x+width-pad-int(font->getDimension(wide.c_str()).Width)) : x+pad;
 		core::rect<s32> rect(left, y+row*line, x+width-12, y+(row+1)*line);
 		font->draw(wide.c_str(), rect, color, false, true, &rect);
 	};
@@ -635,7 +682,7 @@ void Workstation::drawPalette()
 	for (size_t i = first; i < total && i < first+visible; ++i) {
 		const int r = int(i-first)+2;
 		if (i == index)
-			driver->draw2DRectangle({255, 79, 115, 53}, {x+8,y+r*line,x+width-8,y+(r+1)*line});
+			highlight(driver, {x+8,y+r*line,x+width-8,y+(r+1)*line});
 		label(r, picking ? blocks[i].label : rows[i].title, cream);
 		label(r, picking ? blocks[i].status : rows[i].keys, gold, true);
 	}
@@ -645,7 +692,7 @@ void Workstation::drawPalette()
 	if (picking) {
 		const bool busy = total && blocks[index].surface;
 		label(visible+2, !message.empty() ? message : busy ?
-				"Enter   Focus occupant      Super+W   Request close" :
+				"Enter   Focus occupant      Super+W   Close menu" :
 				"Free screens return to their original role when closed.", mint);
 		label(visible+3, busy || !total ? "Up / Down   Select      Esc   Back to results" :
 				"Up / Down   Select      Enter   Open here      Esc   Back", gold);
@@ -659,4 +706,100 @@ void Workstation::drawPalette()
 	label(visible+3, guide ? "Tab   Search apps" :
 			cursor < rows.size() && rows[cursor].settings ? "Tab   Keyboard shortcuts" :
 			"Tab   Keyboard shortcuts      Shift+Enter   Choose block", gold);
+}
+
+void Workstation::promptClose(Station &station)
+{
+	if (!station.visible || !station.surface || !station.texture)
+		return;
+	resume_on_cancel = mode == Mode::Typing;
+	leave();
+	if (!ready || !station.surface)
+		return;
+	closing = &station;
+	close_choice = 0;
+	super = false;
+	input->clear();
+}
+
+void Workstation::closeKey(int code, bool shift)
+{
+	if (code == KEY_UP || code == KEY_LEFT || (code == KEY_TAB && shift))
+		close_choice = (close_choice + 2) % 3;
+	else if (code == KEY_DOWN || code == KEY_RIGHT || code == KEY_TAB)
+		close_choice = (close_choice + 1) % 3;
+	else if (code == KEY_S)
+		close_choice = 1;
+	else if (code == KEY_D && closing->role == "editor")
+		close_choice = 2;
+	else if (code == KEY_C || code == KEY_ESC || code == KEY_ENTER || code == KEY_SPACE) {
+		auto *station = closing;
+		closing = nullptr;
+		input->clear();
+		if (code == KEY_C || code == KEY_ESC || close_choice == 0) {
+			if (resume_on_cancel)
+				openStation(*station);
+			return;
+		}
+		const bool editor = station->role == "editor";
+		const bool save = close_choice == 1;
+		const auto surface = station->surface;
+		if (editor || save || resume_on_cancel) {
+			palette = false;
+			block_app.clear();
+			station->save_requested = editor && save;
+			openStation(*station);
+			if ((!editor && save) || !ready)
+				return; // Other applications own their save commands.
+		}
+		Json::Value request;
+		request["type"] = editor ? "editor_close" : "close";
+		request["surface"] = surface;
+		if (editor)
+			request["save"] = save;
+		if (sendMessage(request.toStyledString()) && palette)
+			message = "Close requested. Enter to check the app.";
+	}
+}
+
+void Workstation::drawClose()
+{
+	const auto screen = driver->getScreenSize();
+	const int sw = screen.Width, sh = screen.Height;
+	FontSpec spec(g_fontengine->getDefaultFontSize() + 2, FM_Standard, false, false);
+	spec.allow_server_media = false;
+	auto *font = g_fontengine->getFont(spec);
+	const int height = g_fontengine->getTextHeight(spec);
+	const int line = std::min(height + 24, sh / 8);
+	const int w = std::min(sw - 32, height * 32);
+	const int x = (sw-w)/2, y = (sh-line*7)/2;
+	const video::SColor cream(255, 255, 245, 215), gold(255, 247, 195, 109);
+	driver->draw2DRectangle({152, 13, 20, 16}, {0,0,sw,sh});
+	panel(driver, {x-8,y-8,x+w+8,y+7*line+8}, {255, 54, 32, 23});
+	auto label = [&](int row, const std::string &text, video::SColor color) {
+		auto wide = utf8_to_wide(text);
+		core::rect<s32> box(x+8, y+row*line, x+w-8, y+(row+1)*line);
+		font->draw(wide.c_str(), box + v2s32(2,2), {255, 30, 16, 14}, true, true, &box);
+		font->draw(wide.c_str(), box, color, true, true, &box);
+	};
+	const auto name = catalog.find(closing->role);
+	const bool editor = closing->role == "editor";
+	plank(driver, x, y, w, line);
+	label(0, "Close " + caption(name == catalog.end() ? closing->role : name->second) + "?", gold);
+	label(1, editor ? "Save changes before closing?" : "Unsaved work may be lost.", cream);
+	for (int i = 0; i < 3; ++i) {
+		const int top = y+(i+2)*line;
+		core::rect<s32> box(x+22, top+2, x+w-22, top+line-2);
+		if (i == close_choice)
+			highlight(driver, box);
+		else
+			panel(driver, box, {255, 103, 61, 37});
+		std::string action = i == 0 ? "[C]  Cancel" :
+				i == 1 ? (editor ? "[S]  Save all and close" : "[S]  Save in app") :
+				(editor ? "[D]  Discard all edits" : "Request close");
+		label(i+2, i == close_choice ? ">  " + action + "  <" : action, cream);
+	}
+	label(5, editor ? "New file?  Ctrl+[  then  :w name.txt  and Enter" :
+			"Save in app returns you to its window.", gold);
+	label(6, "Up / Down   Select     Enter   Confirm     Esc   Back", cream);
 }

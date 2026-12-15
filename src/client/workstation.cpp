@@ -103,6 +103,9 @@ void Workstation::resetSurface(Station &station)
 	if (station.texture)
 		driver->removeTexture(station.texture);
 	station.texture = nullptr;
+	if (closing == &station)
+		closing = nullptr;
+	station.save_requested = false;
 	station.surface = 0;
 	station.layout_size = v2s32(0, 0);
 	if (selected == &station) {
@@ -149,6 +152,8 @@ bool Workstation::sendMessage(const std::string &json)
 void Workstation::leave()
 {
 	if (mode != Mode::Walking) {
+		if (selected)
+			selected->save_requested = false;
 		mode = Mode::Walking;
 		selected = nullptr;
 		sendMessage(R"({"type":"focus","surface":null})");
@@ -197,7 +202,7 @@ bool Workstation::OnEvent(const SEvent &event)
 		if (keyboard && shortcut(event, code))
 			return true;
 		const bool mouse = event.EventType == EET_MOUSE_INPUT_EVENT;
-		if (palette && (mouse || event.EventType == EET_STRING_INPUT_EVENT))
+		if ((closing || palette) && (mouse || event.EventType == EET_STRING_INPUT_EVENT))
 			return true;
 		const bool use = (mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) ||
 				(keyboard && event.KeyInput.PressedDown && (code == KEY_ENTER ||
@@ -218,7 +223,7 @@ bool Workstation::OnEvent(const SEvent &event)
 		}
 		if (targeted && targeted->surface && super && code == KEY_W &&
 				event.KeyInput.PressedDown) {
-			sendMessage(R"({"type":"close","surface":)" + std::to_string(targeted->surface) + "}");
+			promptClose(*targeted);
 			return true;
 		}
 	}
@@ -239,6 +244,9 @@ bool Workstation::OnEvent(const SEvent &event)
 	} else if (mode == Mode::Typing && code >= KEY_F6 && code <= KEY_F8) {
 		if (down)
 			arrange(code);
+	} else if (mode == Mode::Typing && code == KEY_F10) {
+		if (down)
+			promptClose(*selected);
 	} else if (mode == Mode::Typing && code == KEY_F9) {
 		if (down) {
 			std::string size = selected->texture->getSize().Width == 800 ?
@@ -265,6 +273,7 @@ void Workstation::step(bool enabled)
 			return;
 	}
 	if (!active) {
+		closing = nullptr;
 		super = palette = launcher_start = false;
 		block_app.clear();
 		pending_app.clear();
@@ -359,6 +368,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		// release arrived. A release ends typing, never grants focus,
 		// and cannot answer the newer request. Pending still times out.
 		if (mode == Mode::Typing) {
+			selected->save_requested = false;
 			mode = Mode::Walking;
 			selected = nullptr;
 		}
@@ -538,6 +548,8 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 				pos == station.anchor && (station.socket || station.surface))
 			targeted = &station;
 	}
+	if (closing && !closing->visible)
+		closing = nullptr;
 	if (selected && !selected->visible)
 		leave();
 #ifdef BLOCKYOS_RIG_STATE
@@ -648,12 +660,16 @@ std::string Workstation::pauseForm()
 		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
 		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Right click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
-		"label[6.55,6.87;Request close]label[9.7,6.87;Super+W]"
+		"label[6.55,6.87;Close menu]label[9.7,6.87;Super+W / F10]"
 		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
 }
 
 void Workstation::drawFocused()
 {
+	if (closing) {
+		drawClose();
+		return;
+	}
 	if (isMenuActive())
 		return;
 	if (palette) {

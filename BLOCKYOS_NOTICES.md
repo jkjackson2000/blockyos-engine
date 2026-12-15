@@ -24,7 +24,10 @@ app launcher, searchable shortcuts and chest hints in `src/client/desk.cpp`,
 `src/defaultsettings.cpp`, `builtin/settingtypes.txt` and `minetest.conf.example`.
 Added keyboard slot navigation to `src/gui/guiFormSpecMenu.{cpp,h}` and
 `src/gui/guiInventoryList.{cpp,h}` under the existing LGPL-2.1-or-later terms.
-Right-click uses displays and Super+W requests close. In
+Right-click uses displays. Super+W and F10 open the keyboard close menu
+for [BlockyOS #5](https://github.com/jkjackson2000/blockyos/issues/5).
+The native launcher, block picker and close menu share wooden frames
+and a high-contrast selection. The session handles Editor decisions. In
 `irr/src/CIrrDeviceSDL.cpp`, deliver Shift to mouse events in queue order
 so inventory transfers also work at low frame rates.
 The launcher also locates available block positions, requests window reflow
