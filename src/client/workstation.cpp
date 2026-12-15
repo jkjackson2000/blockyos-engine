@@ -199,27 +199,25 @@ bool Workstation::OnEvent(const SEvent &event)
 		const bool mouse = event.EventType == EET_MOUSE_INPUT_EVENT;
 		if (palette && (mouse || event.EventType == EET_STRING_INPUT_EVENT))
 			return true;
-		const bool enter = keyboard && event.KeyInput.PressedDown && code == KEY_ENTER;
-		const bool use = keyboard && event.KeyInput.PressedDown &&
-				keySettingHasMatch("keymap_place", KeyPress(event.KeyInput));
-		const bool left = mouse && event.MouseInput.Event == EMIE_LMOUSE_PRESSED_DOWN;
-		const bool right = mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN;
-		if (chest && (right || enter || use)) {
+		const bool use = (mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) ||
+				(keyboard && event.KeyInput.PressedDown && (code == KEY_ENTER ||
+				keySettingHasMatch("keymap_place", KeyPress(event.KeyInput))));
+		if (chest && use) {
 			open_chest = true;
 			input->clear();
 			return true;
 		}
-		if (targeted && (left || enter || use)) {
+		if (targeted && use) {
 			openStation(*targeted);
 			return true;
 		}
-		if (screen && (left || enter || use)) {
+		if (screen && use) {
 			pick_app = true;
 			input->clear();
 			return true;
 		}
-		if (targeted && targeted->surface && (right || (super && code == KEY_W &&
-				event.KeyInput.PressedDown))) {
+		if (targeted && targeted->surface && super && code == KEY_W &&
+				event.KeyInput.PressedDown) {
 			sendMessage(R"({"type":"close","surface":)" + std::to_string(targeted->surface) + "}");
 			return true;
 		}
@@ -648,9 +646,9 @@ std::string Workstation::pauseForm()
 		"label[6.55,2.92;Sprint / view]label[9.7,2.92;" + key("keymap_aux1") + "  /  " + key("keymap_camera_mode") + "]"
 		"label[6.55,3.52;Select / drop]label[9.7,3.52;1-9 or scroll  /  " + key("keymap_drop") + "]"
 		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
-		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Left click]"
+		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Right click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
-		"label[6.55,6.87;Request close]label[9.7,6.87;Super+W / Right click]"
+		"label[6.55,6.87;Request close]label[9.7,6.87;Super+W]"
 		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
 }
 

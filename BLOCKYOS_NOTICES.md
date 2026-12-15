@@ -24,6 +24,9 @@ app launcher, searchable shortcuts and chest hints in `src/client/desk.cpp`,
 `src/defaultsettings.cpp`, `builtin/settingtypes.txt` and `minetest.conf.example`.
 Added keyboard slot navigation to `src/gui/guiFormSpecMenu.{cpp,h}` and
 `src/gui/guiInventoryList.{cpp,h}` under the existing LGPL-2.1-or-later terms.
+Right-click uses displays and Super+W requests close. In
+`irr/src/CIrrDeviceSDL.cpp`, deliver Shift to mouse events in queue order
+so inventory transfers also work at low frame rates.
 The launcher also locates available block positions, requests window reflow
 for each tile and opens the existing settings menu. These downstream changes
 can be retired when upstream provides equivalent desktop window management.

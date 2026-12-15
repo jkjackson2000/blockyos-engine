@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-15 for queued Shift-clicks (#51).
 // Modified by BlockyOS 2026-12-14 for programmatic field focus (#58).
 // Copyright (C) 2002-2012 Nikolaus Gebhardt
 // This file is part of the "Irrlicht Engine".
@@ -859,6 +860,9 @@ bool CIrrDeviceSDL::run()
 		}
 	};
 
+	// Polling can pump an entire Shift-click and release at once. Follow
+	// the queued key events so the click sees Shift as it was at press time.
+	bool mouse_shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
 	while (!Close && wrap_PollEvent(&SDL_event)) {
 		// os::Printer::log("event: ", core::stringc((int)SDL_event.type).c_str(),   ELL_INFORMATION);	// just for debugging
 		irrevent = {};
@@ -888,7 +892,7 @@ bool CIrrDeviceSDL::run()
 			irrevent.MouseInput.Y = MouseY;
 
 			irrevent.MouseInput.ButtonStates = MouseButtonStates;
-			irrevent.MouseInput.Shift = (keymod & SDL_KMOD_SHIFT) != 0;
+			irrevent.MouseInput.Shift = mouse_shift;
 			irrevent.MouseInput.Control = (keymod & SDL_KMOD_CTRL) != 0;
 
 			postEventFromUser(irrevent);
@@ -907,7 +911,7 @@ bool CIrrDeviceSDL::run()
 			irrevent.MouseInput.Wheel = SDL_event.wheel.y;
 #endif
 			irrevent.MouseInput.ButtonStates = MouseButtonStates;
-			irrevent.MouseInput.Shift = (keymod & SDL_KMOD_SHIFT) != 0;
+			irrevent.MouseInput.Shift = mouse_shift;
 			irrevent.MouseInput.Control = (keymod & SDL_KMOD_CTRL) != 0;
 			irrevent.MouseInput.X = MouseX;
 			irrevent.MouseInput.Y = MouseY;
@@ -983,13 +987,12 @@ bool CIrrDeviceSDL::run()
 				break;
 			}
 
-			bool shift = (keymod & SDL_KMOD_SHIFT) != 0;
 			bool control = (keymod & SDL_KMOD_CTRL) != 0;
 			if (irrevent.MouseInput.Event != EMIE_MOUSE_MOVED) {
 				irrevent.MouseInput.ButtonStates = MouseButtonStates;
 				irrevent.MouseInput.X = static_cast<s32>(SDL_event.button.x * ScaleX);
 				irrevent.MouseInput.Y = static_cast<s32>(SDL_event.button.y * ScaleY);
-				irrevent.MouseInput.Shift = shift;
+				irrevent.MouseInput.Shift = mouse_shift;
 				irrevent.MouseInput.Control = control;
 				postEventFromUser(irrevent);
 
@@ -1027,6 +1030,8 @@ bool CIrrDeviceSDL::run()
 			auto scancode = SDL_event.key.keysym.scancode;
 			auto keymod = SDL_event.key.keysym.mod;
 #endif
+
+			mouse_shift = (keymod & SDL_KMOD_SHIFT) != 0;
 
 			// Treat AC_BACK as the Escape key
 			if (scancode == SDL_SCANCODE_AC_BACK) {
