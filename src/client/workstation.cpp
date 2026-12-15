@@ -507,8 +507,8 @@ std::string Workstation::pauseForm()
 		"label[6.55,1.72;Move / look]label[9.7,1.72;" + key("keymap_forward") + " " +
 			key("keymap_left") + " " + key("keymap_backward") + " " + key("keymap_right") + "  /  Mouse]"
 		"label[6.55,2.32;Jump / sneak]label[9.7,2.32;" + key("keymap_jump") + "  /  " + key("keymap_sneak") + "]"
-		"label[6.55,2.92;Change view]label[9.7,2.92;" + key("keymap_camera_mode") + "]"
-		"label[6.55,3.52;Select slot]label[9.7,3.52;1 - 9  /  Scroll]"
+		"label[6.55,2.92;Sprint / view]label[9.7,2.92;" + key("keymap_aux1") + "  /  " + key("keymap_camera_mode") + "]"
+		"label[6.55,3.52;Select / drop]label[9.7,3.52;1-9 or scroll  /  " + key("keymap_drop") + "]"
 		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
 		"label[6.55,5.67;Open / type]label[9.7,5.67;Left click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
