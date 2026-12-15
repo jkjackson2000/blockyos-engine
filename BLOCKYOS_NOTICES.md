@@ -24,6 +24,9 @@ app launcher, searchable shortcuts and chest hints in `src/client/desk.cpp`,
 `src/defaultsettings.cpp`, `builtin/settingtypes.txt` and `minetest.conf.example`.
 Added keyboard slot navigation to `src/gui/guiFormSpecMenu.{cpp,h}` and
 `src/gui/guiInventoryList.{cpp,h}` under the existing LGPL-2.1-or-later terms.
+The launcher also locates available block positions, requests window reflow
+for each tile and opens the existing settings menu. These downstream changes
+can be retired when upstream provides equivalent desktop window management.
 The combined engine remains LGPL-2.1-or-later.
 
 ## App blocks and window layout (2026-12-14)

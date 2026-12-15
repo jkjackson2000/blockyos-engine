@@ -104,6 +104,7 @@ void Workstation::resetSurface(Station &station)
 		driver->removeTexture(station.texture);
 	station.texture = nullptr;
 	station.surface = 0;
+	station.layout_size = v2s32(0, 0);
 	if (selected == &station) {
 		selected = nullptr;
 		mode = Mode::Walking;
@@ -120,7 +121,8 @@ void Workstation::disconnect()
 	for (auto &station : stations)
 		resetSurface(station);
 	ready = false;
-	palette = super = false;
+	palette = super = launcher_start = false;
+	block_app.clear();
 	pending_app.clear();
 	catalog.clear();
 	choice.reset();
@@ -232,8 +234,10 @@ bool Workstation::OnEvent(const SEvent &event)
 	const int code = evdev(event.KeyInput.SystemKeyCode);
 	const bool down = event.KeyInput.PressedDown;
 	if (code == KEY_ESC) {
-		if (down)
+		if (down) {
+			launcher_start = false;
 			leave();
+		}
 	} else if (mode == Mode::Typing && code >= KEY_F6 && code <= KEY_F8) {
 		if (down)
 			arrange(code);
@@ -263,15 +267,22 @@ void Workstation::step(bool enabled)
 			return;
 	}
 	if (!active) {
-		super = palette = false;
+		super = palette = launcher_start = false;
+		block_app.clear();
 		pending_app.clear();
 		leave();
 	}
 	if (fd >= 0 && !receive())
 		disconnect();
 	// Prefer an acknowledgement already waiting on a slow rendering tick.
-	if ((mode == Mode::Starting || mode == Mode::Pending) && Clock::now() >= deadline)
+	if ((mode == Mode::Starting || mode == Mode::Pending) && Clock::now() >= deadline) {
 		leave();
+		if (launcher_start && active && ready) {
+			palette = true;
+			message = "No window appeared. Retry or select another app.";
+		}
+		launcher_start = false;
+	}
 	if (mode != Mode::Walking)
 		input->clear();
 }
@@ -415,11 +426,25 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 			return true;
 		if (mode == Mode::Pending && active && station == selected && station->texture) {
 			mode = Mode::Typing;
+			launcher_start = false;
+			block_app.clear();
 			actionstream << "BlockyOS typing on surface " << surface << std::endl;
 		}
 	} else if (type == "surface_destroyed") {
 		actionstream << "BlockyOS detached surface " << surface << std::endl;
+		if (launcher_start && selected == station) {
+			launcher_start = false;
+			palette = true;
+			message = "The app exited before opening. Try another entry.";
+		}
 		resetSurface(*station);
+		for (auto &block : blocks) {
+			if (block.surface == surface) {
+				block.surface = 0;
+				block.status = "Free";
+				message.clear();
+			}
+		}
 	} else if (type != "surface_size") {
 		return false;
 	}
@@ -637,9 +662,10 @@ void Workstation::drawFocused()
 		drawPalette();
 		return;
 	}
-	if (mode == Mode::Walking) {
+	if (mode == Mode::Walking || launcher_start) {
 		auto *font = g_fontengine->getFont();
-		const auto hint = utf8_to_wide(binding("keymap_inventory") + "  Inventory     Tab  Apps     Super+K  Keys     Esc  Pause");
+		const auto hint = utf8_to_wide(launcher_start ? "Opening app...     Esc  Cancel focus" :
+				binding("keymap_inventory") + "  Inventory     Tab  Apps     Super+K  Keys     Esc  Pause");
 		const auto size = font->getDimension(hint.c_str());
 		const int right = driver->getScreenSize().Width - 14;
 		if (right > (int)size.Width + 40) {

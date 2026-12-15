@@ -50,6 +50,7 @@ private:
 		video::ITexture *texture = nullptr;
 		u32 surface = 0;
 		bool visible = false;
+		v2s32 layout_size{};
 	};
 	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
@@ -70,9 +71,21 @@ private:
 	void openStation(Station &station);
 	struct Row {
 		std::string title, keys, app;
+		bool settings = false;
 	};
 	bool palette = false, super = false, guide = false;
 	std::vector<Row> rows;
+	struct Destination {
+		v3s16 pos;
+		std::string node, label, status;
+		u32 surface;
+	};
+	std::vector<Destination> blocks;
+	size_t block_cursor = 0;
+	std::string block_app;
+	bool choose_block = false, launcher_start = false;
+	void listBlocks(Client *client, const std::string &app);
+	Station *occupant(v3s16 pos);
 	std::string query, message, pending_app;
 	size_t cursor = 0;
 	void listCommands(bool exact = false);

@@ -4,6 +4,7 @@
 #include "workstation.h"
 #include "client.h"
 #include "clientmap.h"
+#include "localplayer.h"
 #include "nodedef.h"
 #include "inputhandler.h"
 #include "fontengine.h"
@@ -18,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cctype>
 #include <sstream>
 
 namespace {
@@ -265,9 +267,21 @@ void Workstation::drawWindows()
 	driver->draw2DRectangle(video::SColor(120, 13, 24, 21), {0, 0, sw, sh});
 	for (size_t i = 0; i < count; i++) {
 		auto &s = *list[first + i];
+		// Reflow the actual Wayland surface when a tile changes shape. F9 can
+		// still override the size until the next layout or screen change.
+		const int width = cw - 26, height = ch - bar - 20;
+		if (width < 1 || height < 1)
+			continue;
+		const float zoom = std::max({1.f, width * cols / 1100.f, height * rows / 680.f});
+		const v2s32 fit(width / zoom, height / zoom);
+		if (s.layout_size != fit) {
+			s.layout_size = fit;
+			if (!sendMessage(R"({"type":"resize","surface":)" + to_string(s.surface) +
+					R"(,"width":)" + to_string(fit.X) + R"(,"height":)" + to_string(fit.Y) + "}"))
+				return;
+		}
 		auto size = s.texture->getSize();
-		const float scale = std::min(1.f, std::min(float(cw - 26) / size.Width,
-				float(ch - bar - 20) / size.Height));
+		const float scale = std::min(float(width) / size.Width, float(height) / size.Height);
 		if (scale <= 0)
 			continue;
 		const int w = size.Width * scale, h = size.Height * scale;
@@ -322,19 +336,24 @@ constexpr Shortcut shortcuts[] = {
 
 void Workstation::listCommands(bool exact)
 {
+	block_app.clear();
+	choose_block = false;
 	rows.clear();
 	cursor = 0;
 	message.clear();
 	auto add = [&](Row row) {
 		if (exact && row.app != query)
 			return;
-		if (lowercase(row.title + " " + row.keys + " " + row.app).find(lowercase(query))
+		const auto terms = row.settings ? row.title + " system settings" :
+				row.title + " " + row.keys + " " + row.app;
+		if (lowercase(terms).find(lowercase(query))
 				!= std::string::npos)
 			rows.push_back(std::move(row));
 	};
 	if (guide) {
 		add({"Search installed apps", "Tab / Super+Space", ""});
 		add({"Search shortcuts", "Super+K / Ctrl+K", ""});
+		add({"Choose an app block in launcher", "Shift+Enter", ""});
 		auto key = [](const char *action) { return binding(std::string("keymap_") + action, true); };
 		add({"Open targeted app or chest", "Enter / " + key("place"), ""});
 		add({"Walk", key("forward") + " " + key("left") + " " + key("backward") + " " + key("right"), ""});
@@ -355,11 +374,15 @@ void Workstation::listCommands(bool exact)
 		add({"Essentials or Full in Terminal", "blockyos-profile", ""});
 		add({"Choose agent in Terminal", "blockyos-agent --choose", ""});
 	}
+	if (!guide && !exact && !query.empty())
+		add({"BlockyOS Settings", "Esc > Settings", "", true});
 	for (auto &entry : catalog) {
 		std::string keys;
 		for (auto &shortcut : shortcuts)
 			if (entry.first == shortcut.app)
 				keys = shortcut.keys;
+		if (!guide && entry.first.rfind("desktop:", 0) == 0)
+			keys = caption(entry.first.substr(8)) + "  /  Desktop";
 		if (!guide || !keys.empty())
 			add({caption(entry.second), keys, entry.first});
 	}
@@ -387,6 +410,9 @@ bool Workstation::shortcut(const SEvent &event, int code)
 				if (code != shortcut.code || key.Shift != (code != KEY_ENTER))
 					continue;
 				if (code == KEY_ENTER || code == KEY_A) {
+					query = shortcut.app;
+					guide = false;
+					listCommands(true);
 					pending_app = shortcut.app;
 					input->clear();
 					return true;
@@ -408,6 +434,25 @@ bool Workstation::shortcut(const SEvent &event, int code)
 			message = "Unavailable. Use blockyos-profile in Terminal.";
 		return true;
 	}
+	if (!block_app.empty()) {
+		if (code == KEY_ESC || code == KEY_BACKSPACE) {
+			pending_app.clear();
+			block_app.clear();
+			message.clear();
+		} else if (!blocks.empty()) {
+			auto &block = blocks[block_cursor];
+			if (code == KEY_UP || code == KEY_DOWN) {
+				block_cursor = (block_cursor + (code == KEY_UP ? blocks.size() - 1 : 1)) % blocks.size();
+				message.clear();
+			} else if (code == KEY_ENTER) {
+				pending_app = block_app;
+			} else if (super && code == KEY_W && block.surface) {
+				sendMessage(R"({"type":"close","surface":)" + to_string(block.surface) + "}");
+				message = "Close requested. Enter to check the app.";
+			}
+		}
+		return true;
+	}
 	if (code == KEY_ESC) {
 		palette = false;
 		input->clear();
@@ -419,7 +464,12 @@ bool Workstation::shortcut(const SEvent &event, int code)
 		if (!rows.empty())
 			cursor = (cursor + (code == KEY_UP ? rows.size() - 1 : 1)) % rows.size();
 	} else if (code == KEY_ENTER) {
-		if (cursor < rows.size() && !rows[cursor].app.empty()) {
+		if (cursor < rows.size() && rows[cursor].settings) {
+			palette = false;
+			input->clear();
+			g_gamecallback->openSettings();
+		} else if (cursor < rows.size() && !rows[cursor].app.empty()) {
+			choose_block = key.Shift;
 			pending_app = rows[cursor].app;
 			palette = false;
 		}
@@ -433,41 +483,119 @@ bool Workstation::shortcut(const SEvent &event, int code)
 	return true;
 }
 
+Workstation::Station *Workstation::occupant(v3s16 pos)
+{
+	for (auto &station : stations)
+		if (station.anchor == pos && (station.surface || station.socket))
+			return &station;
+	return nullptr;
+}
+
+void Workstation::listBlocks(Client *client, const std::string &app)
+{
+	blocks.clear();
+	block_cursor = 0;
+	block_app = app;
+	palette = true;
+	message.clear();
+	auto &env = client->getEnv();
+	auto &map = env.getClientMap();
+	const auto *def = map.getNodeDefManager();
+	const v3s16 here = floatToInt(env.getLocalPlayer()->getPosition(), BS);
+	const v3s16 radius(8, 5, 8);
+	auto add = [&](v3s16 pos, MapNode n) {
+		const auto &node = def->get(n).name;
+		if (!isScreen(node))
+			return true;
+		auto *s = occupant(pos);
+		if (s && s->socket)
+			return true; // The two dedicated login-session displays stay reserved.
+		const bool generic = node == "blockyos:app_block" || node == "blockyos:app_store";
+		std::string title = generic ? "App Block" : node.substr(9) + " block";
+		title[0] = std::toupper(static_cast<unsigned char>(title[0]));
+		if (pos.Z == 3 && pos.X >= 0 && pos.X <= 2 && (pos.Y == 1 || pos.Y == 2))
+			title = "Desk / " + title;
+		title += "   (" + to_string(pos.X) + ", " + to_string(pos.Y) + ", " + to_string(pos.Z) + ")";
+		auto name = s ? catalog.find(s->role) : catalog.end();
+		std::string status = s ? "Busy / " + caption(name == catalog.end() ? s->role : name->second) :
+				generic ? "Free" : "Free / temporary";
+		blocks.push_back({pos, node, title, status, s ? s->surface : 0});
+		return true;
+	};
+	map.forEachNodeInArea(here - radius, here + radius, add);
+	for (v3s16 pos : {v3s16(0,1,3), v3s16(0,2,3), v3s16(1,2,3), v3s16(2,2,3)})
+		if (!core::aabbox3d<s16>(here - radius, here + radius).isPointInside(pos))
+			add(pos, map.getNode(pos));
+	auto rank = [&](const Destination &block) {
+		const bool generic = block.node == "blockyos:app_block" || block.node == "blockyos:app_store";
+		return std::make_pair(block.surface ? 2 : generic ? 0 : 1,
+				block.pos.getDistanceFromSQ(here));
+	};
+	std::stable_sort(blocks.begin(), blocks.end(), [&](const auto &a, const auto &b) {
+		return rank(a) < rank(b);
+	});
+}
+
 void Workstation::launchShortcut(Client *client, const std::string &app)
 {
-	// Only local keyboard input chooses the role. A loaded node can supply
-	// an empty display, never an executable, command, or permission.
-	for (auto &s : stations) {
-		if (s.role == app && s.visible && (s.surface || s.socket)) {
-			openStation(s);
-			return;
-		}
+	palette = false;
+	message.clear();
+	if (!catalog.count(app)) {
+		palette = true;
+		block_app.clear();
+		message = "App unavailable. Review installed tools in Terminal.";
+		return;
 	}
 	auto &map = client->getEnv().getClientMap();
-	auto use = [&](v3s16 pos) {
-		for (auto &s : stations)
-			if (s.anchor == pos && (s.surface || s.socket))
-				return false;
-		const auto &node = map.getNodeDefManager()->get(map.getNode(pos)).name;
-		const auto role = app == "agent:codex" || app == "agent:claude" ? app.substr(6) : app;
-		if (!isScreen(node) || (node != "blockyos:app_block" &&
-				node != "blockyos:app_store" && node != "blockyos:" + role))
-			return false;
+	const auto *def = map.getNodeDefManager();
+	auto launch = [&](v3s16 pos, const std::string &node) {
 		activate({pos, node, app});
-		return mode != Mode::Walking;
+		launcher_start = mode == Mode::Starting;
+		if (!launcher_start && ready) {
+			palette = true;
+			message = "Cannot open another window. Close an app first.";
+		}
 	};
-	if (catalog.count(app)) {
-		if (screen && !targeted && use(*screen))
-			return;
-		for (v3s16 pos : {v3s16(0,2,3), v3s16(1,2,3), v3s16(2,2,3), v3s16(0,1,3)})
-			if (use(pos))
-				return;
+	if (!block_app.empty()) {
+		// A stale picker must never replace a new occupant or launch on a changed block.
+		const auto &block = blocks[block_cursor];
+		auto *s = occupant(block.pos);
+		if (block.node != def->get(map.getNode(block.pos)).name ||
+				(s ? s->surface : 0) != block.surface || (s && s->socket)) {
+			listBlocks(client, app);
+			message = "Display changed. Choose a block again.";
+		} else if (s) {
+			openStation(*s);
+		} else {
+			launch(block.pos, block.node);
+		}
+		return;
 	}
-	palette = true;
-	guide = false;
-	listCommands();
-	message = catalog.count(app) ? "Aim at an empty App Block or return to the desk." :
-			"App unavailable. Review installed tools in Terminal.";
+	if (!choose_block) {
+		for (auto &s : stations) {
+			if (s.role == app && s.visible && (s.surface || s.socket)) {
+				openStation(s);
+				return;
+			}
+		}
+		const auto role = app == "agent:codex" || app == "agent:claude" ? app.substr(6) : app;
+		if (screen && !occupant(*screen)) {
+			const auto &node = def->get(map.getNode(*screen)).name;
+			if (node == "blockyos:app_block" || node == "blockyos:app_store" ||
+					node == "blockyos:" + role) {
+				launch(*screen, node);
+				return;
+			}
+		}
+		for (v3s16 pos : {v3s16(0,2,3), v3s16(1,2,3), v3s16(2,2,3)}) {
+			const auto &node = def->get(map.getNode(pos)).name;
+			if (!occupant(pos) && isScreen(node) && node == "blockyos:" + role) {
+				launch(pos, node);
+				return;
+			}
+		}
+	}
+	listBlocks(client, app);
 }
 
 void Workstation::drawPalette()
@@ -490,25 +618,45 @@ void Workstation::drawPalette()
 		core::rect<s32> rect(left, y+row*line, x+width-12, y+(row+1)*line);
 		font->draw(wide.c_str(), rect, color, false, true, &rect);
 	};
-	label(0, guide ? "BlockyOS   /   Keyboard shortcuts" : "BlockyOS   /   Applications", mint);
-	label(0, to_string(rows.empty() ? 0 : cursor+1) + " / " + to_string(rows.size()), gold, true);
+	const bool picking = !block_app.empty();
+	const size_t index = picking ? block_cursor : cursor;
+	const size_t total = picking ? blocks.size() : rows.size();
+	label(0, picking ? "BlockyOS   /   Choose a block" :
+			guide ? "BlockyOS   /   Keyboard shortcuts" : "BlockyOS   /   Applications", mint);
+	label(0, to_string(total ? index+1 : 0) + " / " + to_string(total), gold, true);
 	driver->draw2DRectangle({255, 73, 48, 31}, {x+8,y+line,x+width-8,y+2*line});
-	label(1, query.empty() ? "Type to search..." : query + "_", cream);
-	const size_t first = cursor / visible * visible;
-	for (size_t i = first; i < rows.size() && i < first+visible; ++i) {
-		const int r = int(i-first)+2;
-		if (i == cursor)
-			driver->draw2DRectangle({255, 79, 115, 53}, {x+8,y+r*line,x+width-8,y+(r+1)*line});
-		label(r, rows[i].title, cream);
-		label(r, rows[i].keys, gold, true);
+	if (picking) {
+		auto name = catalog.find(block_app);
+		label(1, "Open   " + caption(name == catalog.end() ? block_app : name->second), cream);
+	} else {
+		label(1, query.empty() ? "Type to search..." : query + "_", cream);
 	}
-	if (rows.empty())
-		label(2, "No matches. Backspace edits your search.", cream);
+	const size_t first = index / visible * visible;
+	for (size_t i = first; i < total && i < first+visible; ++i) {
+		const int r = int(i-first)+2;
+		if (i == index)
+			driver->draw2DRectangle({255, 79, 115, 53}, {x+8,y+r*line,x+width-8,y+(r+1)*line});
+		label(r, picking ? blocks[i].label : rows[i].title, cream);
+		label(r, picking ? blocks[i].status : rows[i].keys, gold, true);
+	}
+	if (!total)
+		label(2, picking ? "Place an App Block nearby or return to the desk." :
+				"No matches. Backspace edits your search.", cream);
+	if (picking) {
+		const bool busy = total && blocks[index].surface;
+		label(visible+2, !message.empty() ? message : busy ?
+				"Enter   Focus occupant      Super+W   Request close" :
+				"Free screens return to their original role when closed.", mint);
+		label(visible+3, busy || !total ? "Up / Down   Select      Esc   Back to results" :
+				"Up / Down   Select      Enter   Open here      Esc   Back", gold);
+		return;
+	}
 	label(visible+2, !message.empty() ? message : guide ?
 			"Type to filter      Up / Down   Browse      Esc   Walk" :
-			cursor < rows.size() &&
-			rows[cursor].app.rfind("agent", 0) == 0 ?
+			cursor < rows.size() && rows[cursor].app.rfind("agent", 0) == 0 ?
 			"Agent can read files and run commands as you." :
-			"Up / Down   Select      Enter   Open app      Esc   Walk", mint);
-	label(visible+3, guide ? "Tab   Search apps" : "Tab   Keyboard shortcuts", gold);
+			"Up / Down   Select      Enter   Open      Esc   Walk", mint);
+	label(visible+3, guide ? "Tab   Search apps" :
+			cursor < rows.size() && rows[cursor].settings ? "Tab   Keyboard shortcuts" :
+			"Tab   Keyboard shortcuts      Shift+Enter   Choose block", gold);
 }
