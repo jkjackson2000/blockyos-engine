@@ -426,6 +426,14 @@ void Workstation::listCommands(bool exact)
 		if (!guide || !keys.empty())
 			add({caption(entry.second), keys, entry.first});
 	}
+	// The built-in Editor owns the save menu. A partial match such as
+	// "Text Editor" must not silently redirect that exact search.
+	if (!guide && !exact && !query.empty()) {
+		const auto term = lowercase(query);
+		std::stable_partition(rows.begin(), rows.end(), [&](const Row &row) {
+			return row.settings || row.app == term;
+		});
+	}
 }
 
 bool Workstation::shortcut(const SEvent &event, int code)
