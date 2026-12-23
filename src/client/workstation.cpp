@@ -124,8 +124,12 @@ void Workstation::disconnect()
 		fd = -1;
 		actionstream << "BlockyOS bridge disconnected" << std::endl;
 	}
-	for (auto &station : stations)
+	for (auto &station : stations) {
+		// An app that was still starting may outlive this connection.
+		const auto opening = station.opening;
 		resetSurface(station);
+		station.opening = opening;
+	}
 	ready = synced = false;
 	palette = super = launcher_start = false;
 	block_app.clear();
@@ -197,6 +201,11 @@ void Workstation::openStation(Station &station)
 
 bool Workstation::OnEvent(const SEvent &event)
 {
+	if (event.EventType == EET_KEY_INPUT_EVENT && menu_key == event.KeyInput.SystemKeyCode) {
+		if (!event.KeyInput.PressedDown)
+			menu_key.reset();
+		return true;
+	}
 	if (!ready || !active || !device->isWindowFocused() || isMenuActive())
 		return previous->OnEvent(event);
 	if (mode == Mode::Walking) {
@@ -210,6 +219,8 @@ bool Workstation::OnEvent(const SEvent &event)
 		const bool use = (mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) ||
 				(keyboard && event.KeyInput.PressedDown && (code == KEY_ENTER ||
 				keySettingHasMatch("keymap_place", KeyPress(event.KeyInput))));
+		if (keyboard && use && (chest || (screen && !targeted)))
+			menu_key = event.KeyInput.SystemKeyCode;
 		if (chest && use) {
 			open_chest = true;
 			input->clear();

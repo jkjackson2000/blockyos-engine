@@ -66,6 +66,11 @@ private:
 	std::map<std::string, std::string> catalog;
 	std::optional<v3s16> screen;
 	bool pick_app = false;
+	// The held key that opened a menu. It must not also choose from it.
+	std::optional<u32> menu_key;
+	// A free block the player is digging, or has just dug.
+	std::optional<v3s16> dug;
+	std::chrono::steady_clock::time_point dug_until{};
 	struct Choice {
 		v3s16 pos;
 		std::string node;

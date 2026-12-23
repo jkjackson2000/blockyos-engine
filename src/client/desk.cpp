@@ -127,7 +127,7 @@ bool isGet(const string &app)
 class Picker final : public TextDest {
 	std::vector<std::pair<string, string>> apps;
 	std::shared_ptr<string> result;
-	string offer;
+	string offer, before_row, after_row;
 
 	static string button(const string &pos, const string &name, const string &label)
 	{
@@ -193,19 +193,22 @@ class Picker final : public TextDest {
 			str_formspec_escape(name);
 			form += (i ? "," : "") + to_string(screen ? screen - screens : 0) + "," + name;
 		}
-		return form + ";1]" + goButton("open") + button("2.85,8.2;2.6,0.85", "open", "Open") +
+		before_row = form + ";";
+		after_row = "]" + goButton("open") + button("2.85,8.2;2.6,0.85", "open", "Open") +
 				button("5.65,8.2;2.2,0.85", "cancel", "Cancel");
+		return before_row + "1" + after_row;
 	}
 
 	size_t selected = 1;
 
 public:
-	string form;
+	FormspecFormSource *const source; // Owned by the menu, like this handler.
 
 	Picker(const std::map<string, string> &catalog, const Screen &screen,
-			std::shared_ptr<string> picked) : result(std::move(picked))
+			std::shared_ptr<string> picked) : result(std::move(picked)), source(new FormspecFormSource(""))
 	{
-		form = "formspec_version[6]" + (*screen.app ? confirm(screen, catalog) : choose(catalog));
+		source->setForm("formspec_version[6]" +
+				(*screen.app ? confirm(screen, catalog) : choose(catalog)));
 	}
 
 	void gotText(const StringMap &fields) override
@@ -219,6 +222,8 @@ public:
 			const TableEvent event(fields.at("apps"));
 			selected = event.row;
 			open = event.activated;
+			// Resizing the window rebuilds the form. Keep the same row.
+			source->setForm("formspec_version[6]" + before_row + to_string(selected) + after_row);
 		}
 		if (open && selected >= 1 && selected <= apps.size())
 			*result = apps[selected - 1].first;
@@ -261,7 +266,7 @@ void Workstation::showApps(Client *client, v3s16 pos, const std::string &node)
 	choice = std::make_shared<Choice>(Choice{pos, node, ""});
 	GUIFormSpecMenu *menu = nullptr;
 	auto *handler = new Picker(catalog, *screen, std::shared_ptr<std::string>(choice, &choice->app));
-	auto *form = new FormspecFormSource(handler->form);
+	auto *form = handler->source;
 	GUIFormSpecMenu::create(menu, client, device->getGUIEnvironment(), form, handler,
 			"", client->getSoundManager());
 	menu->setFormSpec(form->getForm(), InventoryLocation());
@@ -308,6 +313,9 @@ void Workstation::activate(const Choice &launch)
 		openStation(s);
 		return;
 	}
+	// The server may be about to remove a block that was just dug.
+	if (dug == launch.pos && Clock::now() < dug_until)
+		return;
 	selected = addStation(launch.pos, launch.node, launch.app);
 	if (!selected)
 		return;
@@ -343,6 +351,8 @@ bool Workstation::guardDig(Client *client, v3s16 pos)
 		if (s.socket || s.opening > Clock::now())
 			return true;
 	}
+	dug = pos;
+	dug_until = Clock::now() + std::chrono::milliseconds(500);
 	return false;
 }
 
@@ -714,7 +724,8 @@ void Workstation::launchShortcut(Client *client, const std::string &app)
 		launcher_start = mode == Mode::Starting;
 		if (mode == Mode::Walking && ready) {
 			palette = true;
-			message = "Too many apps are open. Close one first.";
+			message = dug == pos && Clock::now() < dug_until ? "That block changed. Choose again." :
+					"Too many apps are open. Close one first.";
 		}
 	};
 	if (!block_app.empty()) {
