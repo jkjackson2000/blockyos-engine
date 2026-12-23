@@ -923,3 +923,64 @@ void Workstation::drawClose()
 		label(5, "New file?  Ctrl+[  then  :w name.txt  and Enter", gold);
 	label(lines-1, "Up / Down, then Enter", gold);
 }
+
+#ifdef BLOCKYOS_AGENT_APPS
+void Workstation::drawPermission()
+{
+	const auto screen = driver->getScreenSize();
+	const int sw = screen.Width, sh = screen.Height;
+	FontSpec spec(g_fontengine->getDefaultFontSize() + 2, FM_Standard, false, false);
+	spec.allow_server_media = false;
+	auto *font = g_fontengine->getFont(spec);
+	const int line = g_fontengine->getTextHeight(spec) + 24;
+	const auto question = utf8_to_wide("Let " + permission->who + " use " + permission->app + "?");
+	const int w = std::max(line * 11, (int)font->getDimension(question.c_str()).Width + 48);
+	if (sw < w + 16 || sh < line * 5 + 16) {
+		answerPermission(false);
+		return;
+	}
+	const int x = (sw-w)/2, y = (sh-line*5)/2;
+	const video::SColor cream(255, 255, 245, 215), gold(255, 247, 195, 109);
+	driver->draw2DRectangle({210, 13, 20, 16}, {0,0,sw,sh});
+	panel(driver, {x-8,y-8,x+w+8,y+5*line+8}, {255, 54, 32, 23});
+	plank(driver, x, y, w, line);
+	font->draw(question.c_str(), {x,y,x+w,y+line}, gold, true, true);
+	font->draw(L"See and control this window for 10 minutes",
+			{x,y+line,x+w,y+2*line}, cream, true, true);
+	auto now = Clock::now();
+	if (permission->visible == Clock::time_point{}) {
+		permission->visible = now;
+		actionstream << "BlockyOS app permission visible" << std::endl;
+	}
+	for (int i = 0; i < 2; ++i) {
+		const int top = y+(i+2)*line;
+		core::rect<s32> box(x+22, top+2, x+w-22, top+line-2);
+		if (i == permission->allow)
+			highlight(driver, box);
+		else
+			panel(driver, box, {255, 103, 61, 37});
+		const bool wait = i && now - permission->visible < std::chrono::seconds(1);
+		font->draw(i ? (wait ? L"Allow (wait)" : L"Allow") : L"Cancel", box, cream, true, true);
+	}
+	font->draw(L"Up / Down, then Enter     Super+Esc stops access",
+			{x,y+4*line,x+w,y+5*line}, gold, true, true);
+}
+
+void Workstation::drawAccess()
+{
+	if (grants.empty())
+		return;
+	FontSpec spec(g_fontengine->getDefaultFontSize(), FM_Standard, false, false);
+	spec.allow_server_media = false;
+	auto *font = g_fontengine->getFont(spec);
+	int y = 14;
+	for (const auto &[id, grant] : grants) {
+		auto text = utf8_to_wide(grant.who + " is using " + grant.app + "    Super+Esc to stop");
+		const auto size = font->getDimension(text.c_str());
+		const core::rect<s32> box(14, y, 38 + size.Width, y + size.Height + 16);
+		driver->draw2DRectangle({255, 54, 32, 23}, box);
+		font->draw(text.c_str(), box, {255, 255, 194, 56}, true, true);
+		y += size.Height + 18;
+	}
+}
+#endif

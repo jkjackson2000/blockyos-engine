@@ -30,7 +30,14 @@ public:
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
-	bool capturesInput() const { return closing || palette || mode != Mode::Walking; }
+	bool capturesInput() const
+	{
+#ifdef BLOCKYOS_AGENT_APPS
+		if (permission)
+			return true;
+#endif
+		return closing || palette || mode != Mode::Walking;
+	}
 	void updateTarget(Client *client, const PointedThing &pointed);
 	// True if a local dig must not go ahead. Asks to close a running app.
 	bool guardDig(Client *client, v3s16 pos);
@@ -63,6 +70,23 @@ private:
 	};
 	Client *game;
 	bool agents = false;
+#ifdef BLOCKYOS_AGENT_APPS
+	struct Permission {
+		u64 request;
+		u32 agent, surface;
+		std::string who, app;
+		bool allow = false;
+		Clock::time_point visible{};
+	};
+	bool app_access = false, app_active = false;
+	std::optional<Permission> permission;
+	std::map<u32, Permission> grants;
+	bool appMessage(const Json::Value &msg);
+	void answerPermission(bool allow);
+	void drawNormal();
+	void drawPermission();
+	void drawAccess();
+#endif
 	Clock::time_point right_click{};
 	struct PendingAction {
 		u64 request;
