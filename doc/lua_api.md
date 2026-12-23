@@ -3677,6 +3677,8 @@ Elements
     * highlight background color (`ColorString`), defaults to `#466432`
 * `highlight_text=#RRGGBB`
     * highlight text color (`ColorString`), defaults to `#FFFFFF`
+* `rowheight=<value>`
+    * row height in text heights, never less than the default (BlockyOS)
 * `opendepth=<value>`
     * all subtrees up to `depth < value` are open (default value = `0`)
     * only useful when there is a column of type "tree"

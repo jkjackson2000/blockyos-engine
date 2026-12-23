@@ -12,6 +12,7 @@
 #endif
 #include "inputhandler.h"
 #include "keycode.h"
+#include "gui/guiFormSpecMenu.h"
 #include "gui/mainmenumanager.h"
 #include "util/string.h"
 #include "nodedef.h"
@@ -107,6 +108,8 @@ void Workstation::resetSurface(Station &station)
 		closing = nullptr;
 	station.save_requested = false;
 	station.surface = 0;
+	station.lost = false;
+	station.opening = {};
 	station.layout_size = v2s32(0, 0);
 	if (selected == &station) {
 		selected = nullptr;
@@ -123,7 +126,7 @@ void Workstation::disconnect()
 	}
 	for (auto &station : stations)
 		resetSurface(station);
-	ready = false;
+	ready = synced = false;
 	palette = super = launcher_start = false;
 	block_app.clear();
 	pending_app.clear();
@@ -286,7 +289,7 @@ void Workstation::step(bool enabled)
 		leave();
 		if (launcher_start && active && ready) {
 			palette = true;
-			message = "No window appeared. Retry or select another app.";
+			message = "The app did not open. Try again.";
 		}
 		launcher_start = false;
 	}
@@ -351,6 +354,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 				catalog[entry["app_key"].asString()] = entry["name"].asString();
 		};
 		if (type == "catalog_sync") {
+			synced = true;
 			catalog.clear();
 			for (const auto &entry : msg["entries"])
 				store(entry);
@@ -443,7 +447,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		if (launcher_start && selected == station) {
 			launcher_start = false;
 			palette = true;
-			message = "The app exited before opening. Try another entry.";
+			message = "The app closed before it opened.";
 		}
 		resetSurface(*station);
 		for (auto &block : blocks) {
@@ -525,7 +529,11 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 	pick_app = false;
 	screen = pointed.type == POINTEDTHING_NODE && isScreen(node) ?
 			std::optional<v3s16>(pos) : std::nullopt;
-	if (choice && !choice->app.empty()) {
+	if (choice && !choice->app.empty() && isMenuActive()) {
+		// Picked from the list. Close the form, then launch on the next frame.
+		if (auto *menu = dynamic_cast<GUIFormSpecMenu *>(g_menumgr.tryGetTopMenu()))
+			menu->quitMenu();
+	} else if (choice && !choice->app.empty()) {
 		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
 			activate(*choice);
 		choice.reset();
@@ -542,7 +550,10 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		const auto &name = def->get(block).name;
 		if (station.node.empty() && isScreen(name))
 			station.node = name;
-		station.visible = !station.node.empty() && name == station.node;
+		// Any app block placed back at an app's position shows it again.
+		station.visible = station.socket ? name == station.node : isScreen(name);
+		station.lost = station.surface && !station.socket && !station.visible &&
+				name != "ignore"; // not loaded yet
 		station.dir = block.getFaceDir(def) % 4;
 		if (station.visible && pointed.type == POINTEDTHING_NODE &&
 				pos == station.anchor && (station.socket || station.surface))
@@ -646,11 +657,9 @@ std::string Workstation::pauseForm()
 		"button_exit[0.72,2.5;4.8,1;btn_continue;Resume]"
 		"button_exit[0.72,3.8;4.8,1;btn_inventory;Inventory    (" + key("keymap_inventory") + ")]"
 		"button[0.72,5.1;4.8,1;btn_settings;Settings]"
-		"label[0.8,6.98;Tab or arrows to select]"
-		"label[0.8,7.48;Enter to open   /   Esc to resume]"
 		"box[6,0.72;0.04,6.86;#46604BFF]"
 		"style_type[label;textcolor=#BDE288;font=bold]"
-		"label[6.55,1;WORLD CONTROLS]label[6.55,4.97;APP BLOCKS]"
+		"label[6.55,1;World]label[6.55,4.97;Apps]"
 		"style_type[label;textcolor=#FFF8E4;font=normal]"
 		"label[6.55,1.72;Move / look]label[9.7,1.72;" + key("keymap_forward") + " " +
 			key("keymap_left") + " " + key("keymap_backward") + " " + key("keymap_right") + "  /  Mouse]"
@@ -660,7 +669,7 @@ std::string Workstation::pauseForm()
 		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
 		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Right click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
-		"label[6.55,6.87;Close menu]label[9.7,6.87;Super+W / F10]"
+		"label[6.55,6.87;Close app]label[9.7,6.87;Super+W / F10]"
 		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
 }
 
@@ -678,7 +687,7 @@ void Workstation::drawFocused()
 	}
 	if (mode == Mode::Walking || launcher_start) {
 		auto *font = g_fontengine->getFont();
-		const auto hint = utf8_to_wide(launcher_start ? "Opening app...     Esc  Cancel focus" :
+		const auto hint = utf8_to_wide(launcher_start ? "Opening app...     Esc  Keep walking" :
 				binding("keymap_inventory") + "  Inventory     Tab  Apps     Super+K  Keys     Esc  Pause");
 		const auto size = font->getDimension(hint.c_str());
 		const int right = driver->getScreenSize().Width - 14;

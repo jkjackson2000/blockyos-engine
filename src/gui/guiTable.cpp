@@ -182,6 +182,8 @@ void GUITable::setTable(const TableOptions &options,
 			parseColorString(value, m_highlight_text, false);
 		else if (name == "opendepth")
 			opendepth = stoi(value);
+		else if (name == "rowheight") // BlockyOS #86, in text heights
+			m_rowheight = MYMAX(m_rowheight, myround(stof(value) * (m_rowheight - 4)));
 		else
 			errorstream<<"Invalid table option: \""<<name<<"\""
 				<<" (value=\""<<value<<"\")"<<std::endl;

@@ -34,6 +34,7 @@ class ProfilerGraph;
 class EventManager;
 class GUIChatConsole;
 class QuicktuneShortcutter;
+class Workstation;
 struct GameErrorData;
 
 const static float object_hit_delay = 0.2;
@@ -305,6 +306,7 @@ private:
 	InputHandler *input = nullptr;
 
 	Client *client = nullptr;
+	Workstation *m_workstation = nullptr; // BlockyOS #86, owned by run()
 	Server *server = nullptr;
 
 	ClientDynamicInfo client_display_info{};

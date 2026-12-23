@@ -10,6 +10,7 @@
 #include "fontengine.h"
 #include "gui/guiFormSpecMenu.h"
 #include "gui/mainmenumanager.h"
+#include "panel.h"
 #include "util/string.h"
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
@@ -19,21 +20,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
-#include <cctype>
+#include <cmath>
 #include <sstream>
 
 namespace {
 using std::string;
 using std::to_string;
 
-string caption(const string &name)
+string caption(const string &name, size_t limit = 24)
 {
 	auto text = utf8_to_wide(name);
 	for (auto &c : text)
 		if (c < 32 || c == 127)
 			c = ' ';
-	if (text.size() > 24)
-		text = text.substr(0, 21) + L"...";
+	if (text.size() > limit)
+		text = text.substr(0, limit - 3) + L"...";
 	return wide_to_utf8(text);
 }
 
@@ -74,85 +75,153 @@ void highlight(video::IVideoDriver *driver, core::rect<s32> r)
 	driver->draw2DRectangle({255, 79, 115, 53}, {l+2,t+2,right-2,b-3});
 }
 
+// The programs behind named blocks. "get" is only a hint: it is offered when
+// the session's own catalog lists it. The world supplies nothing but the node.
+struct Screen {
+	const char *node, *title;
+	const char *app = "";
+	const char *get = "", *get_label = "";
+	const char *note = "";
+};
+constexpr const char *AGENT_NOTE = "It can read files and run commands as you.";
+constexpr Screen screens[] = {
+	{"blockyos:app_block", "App Block"},
+	{"blockyos:app_store", "App Library"},
+	{"blockyos:terminal", "Terminal", "terminal"},
+	{"blockyos:browser", "Browser", "browser", "get:firefox", "Get Firefox"},
+	{"blockyos:agent", "Agent", "agent"},
+	{"blockyos:claude", "Claude", "agent:claude", "get:claude-code", "Get Claude"},
+	{"blockyos:codex", "Codex", "agent:codex", "get:openai-codex", "Get Codex"},
+	{"blockyos:editor", "Editor", "editor", "get-apps", "Get Apps", "It uses Neovim."},
+	{"blockyos:monitor", "Monitor", "monitor", "get-apps", "Get Apps", "It uses btop."},
+};
+
+const Screen *findScreen(const string &node)
+{
+	for (auto &screen : screens)
+		if (node == screen.node)
+			return &screen;
+	return nullptr;
+}
+
+const Screen *findApp(const string &app)
+{
+	for (auto &screen : screens)
+		if (!app.empty() && app == screen.app)
+			return &screen;
+	return nullptr;
+}
+
+bool isAgent(const string &app)
+{
+	return app == "agent" || app.rfind("agent:", 0) == 0;
+}
+
+bool isGet(const string &app)
+{
+	return app == "get-apps" || app.rfind("get:", 0) == 0;
+}
+
 // Only the authenticated client's menu can choose a catalog entry. No node
 // metadata, Lua form responses, titles or executable paths are inputs here.
 class Picker final : public TextDest {
-	FormspecFormSource &source;
 	std::vector<std::pair<string, string>> apps;
 	std::shared_ptr<string> result;
-	const string wanted;
-	size_t page = 0;
-	static constexpr size_t count = 8;
+	string offer;
 
-	void draw()
+	static string button(const string &pos, const string &name, const string &label)
 	{
-		const bool single = !wanted.empty();
-		string form = "formspec_version[6]size[12,7.8]bgcolor[#193229;both;#10251C88]"
-				"box[0,0;12,7.8;#2C1B15FF]box[0.09,0.09;11.82,7.62;#C17B40FF]"
-				"box[0.19,0.19;11.62,7.42;#193229FF]box[0.19,0.19;11.62,1.35;#492A1BFF]"
-				"image[0.55,0.42;0.91,0.91;blockyos_" +
-				(single ? (wanted.rfind("agent:", 0) == 0 ? wanted.substr(6) : wanted) :
-						string("app_generic")) + ".png]"
-				"style_type[label;textcolor=#FFF3D6;font=bold]label[1.72,0.88;Open on this block]"
-				"style_type[button;bgcolor=#795338;textcolor=#FFF8E4]"
-				"style_type[button:hovered;bgcolor=#78964E]style_type[button:focused;bgcolor=#557F38]"
-				"button_exit[9.18,0.45;2.2,0.8;cancel;Cancel   Esc]"
-				"style_type[label;font=normal;textcolor=#D6E7C3]";
-		if (apps.empty()) {
-			form += "label[0.75,2.35;This app is unavailable in your Linux session.]"
-					"label[0.75,3.15;Use an App Block to choose an installed application.]";
-		} else {
-			form += "set_focus[pick0;true]";
-		}
-		for (size_t i = 0; i < count && page * count + i < apps.size(); i++) {
-			auto name = caption(apps[page * count + i].second);
-			str_formspec_escape(name);
-			form += "button_exit[" + to_string(0.65 + (i%2)*5.45) + "," +
-					to_string(1.94 + (i/2)*1.05) + ";5.25,0.87;pick" + to_string(i) +
-					";" + name + "]";
-		}
-		if (page)
-			form += "button[0.65,6.42;2.2,0.8;prev;Previous]";
-		if ((page + 1) * count < apps.size())
-			form += "button[9.15,6.42;2.2,0.8;next;Next]";
-		if (wanted.rfind("agent", 0) == 0 && !apps.empty()) {
-			form += "label[0.72,3.68;This agent can read files and run commands as you.]"
-					"label[0.72,4.45;Use its own sign-in and permission prompts.]";
-		} else if (single && !apps.empty()) {
-			form += "label[0.72,3.68;F7  Switch windows	 F8  Tile	 Esc  Return to the world]";
-		} else if (apps.size() > count) {
-			form += "label[5.4,6.82;" + to_string(page + 1) + " / " +
-					to_string((apps.size() + count - 1) / count) + "]";
-		}
-		source.setForm(form);
+		return "button_exit[" + pos + ";" + name + ";" + label + "]";
 	}
 
-public:
-	Picker(FormspecFormSource &form, const std::map<string, string> &catalog,
-			string filter, std::shared_ptr<string> picked) :
-			source(form), result(std::move(picked)), wanted(std::move(filter))
+	// A saved world can put any named block here, so opening one always
+	// takes a second, local choice.
+	string confirm(const Screen &screen, const std::map<string, string> &catalog)
 	{
-		for (auto &app : catalog)
-			if (wanted.empty() || wanted == app.first)
-				apps.push_back(app);
-		draw();
+		const bool installed = catalog.count(screen.app);
+		string title, note, label;
+		if (installed) {
+			offer = screen.app;
+			title = string("Open ") + screen.title + "?";
+			label = "Open";
+			if (isAgent(offer))
+				note = AGENT_NOTE;
+		} else {
+			title = string(screen.title) + " isn't installed";
+			if (catalog.count(screen.get)) {
+				offer = screen.get;
+				label = screen.get_label;
+				note = screen.note;
+			}
+		}
+		const string y = note.empty() ? "1.35" : "1.75";
+		string form = "size[9.6," + string(note.empty() ? "2.8" : "3.2") + "]" + PANEL_STYLE +
+				"set_focus[" + (offer.empty() ? "cancel" : "pick") + ";true]"
+				"image[0.55,0.55;1.7,1.7;blockyos_slot.png;2]"
+				"item_image[0.75,0.75;1.3,1.3;" + screen.node + "]"
+				"style_type[label;font=bold;font_size=*1.2]label[2.65,0.85;" + title + "]"
+				"style_type[label;font=normal;font_size=*1]label[2.65,1.38;" + note + "]";
+		if (!offer.empty())
+			form += goButton("pick") +
+					button("2.65," + y + ";2.6,0.85", "pick", label);
+		return form + button((offer.empty() ? "2.65," : "5.4,") + y + ";2.2,0.85", "cancel", "Cancel");
+	}
+
+	string choose(const std::map<string, string> &catalog)
+	{
+		// Installed apps first, then the ones to get.
+		for (bool get : {false, true})
+			for (auto &app : catalog)
+				if (isGet(app.first) == get)
+					apps.push_back(app);
+		string form = "size[8.4,9.6]" + string(PANEL_STYLE) +
+				"style_type[label;font=bold;font_size=*1.2]label[0.55,0.95;Choose an app]"
+				"style_type[label;font=normal;font_size=*1]" +
+				bareButton("close") + "image_button_exit[7.15,0.5;0.75,0.75;blockyos_close.png;close;;true;false]"
+				"box[0.55,1.55;7.3,6.35;]";
+		if (apps.empty())
+			return form + "style_type[label;textcolor=#FFF8E4]label[0.85,2;No apps installed]" +
+					button("5.65,8.2;2.2,0.85", "cancel", "Cancel");
+		// Image numbers follow the screens table. Zero is any other app.
+		form += "set_focus[apps;true]tablecolumns[image,padding=0.6,0=blockyos_app_generic.png";
+		for (size_t i = 2; i < std::size(screens); i++)
+			form += "," + to_string(i) + "=blockyos_" + string(screens[i].node).substr(9) + ".png";
+		form += ";text,padding=0.8]table[0.6,1.6;7.2,6.25;apps;";
+		for (size_t i = 0; i < apps.size(); i++) {
+			auto *screen = findApp(apps[i].first);
+			auto name = caption(apps[i].second, 40);
+			str_formspec_escape(name);
+			form += (i ? "," : "") + to_string(screen ? screen - screens : 0) + "," + name;
+		}
+		return form + ";1]" + goButton("open") + button("2.85,8.2;2.6,0.85", "open", "Open") +
+				button("5.65,8.2;2.2,0.85", "cancel", "Cancel");
+	}
+
+	size_t selected = 1;
+
+public:
+	string form;
+
+	Picker(const std::map<string, string> &catalog, const Screen &screen,
+			std::shared_ptr<string> picked) : result(std::move(picked))
+	{
+		form = "formspec_version[6]" + (*screen.app ? confirm(screen, catalog) : choose(catalog));
 	}
 
 	void gotText(const StringMap &fields) override
 	{
-		for (size_t i = 0; i < count && page * count + i < apps.size(); i++) {
-			if (fields.count("pick" + to_string(i))) {
-				*result = apps[page * count + i].first;
-				return;
-			}
-		}
-		if (fields.count("prev") && page)
-			page--;
-		else if (fields.count("next") && (page + 1) * count < apps.size())
-			page++;
-		else
+		if (!offer.empty() && fields.count("pick")) {
+			*result = offer;
 			return;
-		draw();
+		}
+		bool open = fields.count("open");
+		if (fields.count("apps")) {
+			const TableEvent event(fields.at("apps"));
+			selected = event.row;
+			open = event.activated;
+		}
+		if (open && selected >= 1 && selected <= apps.size())
+			*result = apps[selected - 1].first;
 	}
 };
 
@@ -186,15 +255,13 @@ std::vector<string> readOrder()
 
 void Workstation::showApps(Client *client, v3s16 pos, const std::string &node)
 {
-	std::string filter = node.substr(9);
-	if (filter == "app_block" || filter == "app_store")
-		filter.clear();
-	if (filter == "claude" || filter == "codex")
-		filter = "agent:" + filter;
+	const auto *screen = findScreen(node);
+	if (!screen)
+		return;
 	choice = std::make_shared<Choice>(Choice{pos, node, ""});
 	GUIFormSpecMenu *menu = nullptr;
-	auto *form = new FormspecFormSource("");
-	auto *handler = new Picker(*form, catalog, filter, std::shared_ptr<std::string>(choice, &choice->app));
+	auto *handler = new Picker(catalog, *screen, std::shared_ptr<std::string>(choice, &choice->app));
+	auto *form = new FormspecFormSource(handler->form);
 	GUIFormSpecMenu::create(menu, client, device->getGUIEnvironment(), form, handler,
 			"", client->getSoundManager());
 	menu->setFormSpec(form->getForm(), InventoryLocation());
@@ -210,7 +277,7 @@ Workstation::Station *Workstation::addStation(v3s16 pos, const std::string &node
 			continue;
 		if (s.anchor == pos && s.role == app)
 			return &s;
-		if (&s != selected)
+		if (&s != selected && s.opening < Clock::now())
 			slot = &s;
 	}
 	if (!slot) {
@@ -227,6 +294,20 @@ void Workstation::activate(const Choice &launch)
 {
 	if (!catalog.count(launch.app) || mode != Mode::Walking)
 		return;
+	for (auto &s : stations) {
+		// An app outlives a block removed by the world. Its next launch brings
+		// it to the chosen block. Installers have only one window to return to.
+		if (s.role != launch.app || !s.surface || !(s.lost || (isGet(s.role) && s.visible)))
+			continue;
+		if (s.lost) {
+			s.anchor = launch.pos;
+			s.node = launch.node;
+			s.visible = true;
+			s.lost = false;
+		}
+		openStation(s);
+		return;
+	}
 	selected = addStation(launch.pos, launch.node, launch.app);
 	if (!selected)
 		return;
@@ -236,9 +317,33 @@ void Workstation::activate(const Choice &launch)
 	msg["instance_token"] = "p" + std::to_string(p.X) + ":" + std::to_string(p.Y) + ":" + std::to_string(p.Z);
 	msg["app_key"] = launch.app;
 	deadline = Clock::now() + std::chrono::seconds(8);
+	selected->opening = Clock::now() + std::chrono::seconds(30);
 	mode = Mode::Starting;
 	input->clear();
 	sendMessage(msg.toStyledString());
+}
+
+bool Workstation::guardDig(Client *client, v3s16 pos)
+{
+	auto &map = client->getEnv().getClientMap();
+	const auto &name = map.getNodeDefManager()->get(map.getNode(pos)).name;
+	if (!isScreen(name) && name != stations[0].node)
+		return false;
+	if (!synced)
+		return true; // Running apps are unknown until the session answers.
+	for (auto &s : stations) {
+		if (s.anchor != pos || (s.socket && s.node != name))
+			continue;
+		if (s.surface) {
+			if (!closing)
+				promptClose(s);
+			return true;
+		}
+		// The fixed desk pair stays. A window may still arrive for the others.
+		if (s.socket || s.opening > Clock::now())
+			return true;
+	}
+	return false;
 }
 
 std::vector<Workstation::Station *> Workstation::windows()
@@ -392,9 +497,9 @@ void Workstation::listCommands(bool exact)
 	if (guide) {
 		add({"Search installed apps", "Tab / Super+Space", ""});
 		add({"Search shortcuts", "Super+K / Ctrl+K", ""});
-		add({"Choose an app block in launcher", "Shift+Enter", ""});
+		add({"Choose a block for an app", "Shift+Enter", ""});
 		auto key = [](const char *action) { return binding(std::string("keymap_") + action, true); };
-		add({"Open targeted app or chest", "Enter / " + key("place"), ""});
+		add({"Open app or chest", "Enter / " + key("place"), ""});
 		add({"Walk", key("forward") + " " + key("left") + " " + key("backward") + " " + key("right"), ""});
 		add({"Look", key("camera_yaw_left") + " " + key("camera_pitch_up") + " " +
 				key("camera_pitch_down") + " " + key("camera_yaw_right"), ""});
@@ -407,12 +512,12 @@ void Workstation::listCommands(bool exact)
 		add({"Dig / place or use", key("dig") + " / " + key("place"), ""});
 		add({"Drop one / drop stack", key("drop") + " / " + key("aux1") + "+" + key("drop"), ""});
 		add({"Select hotbar / change view", "1-9 / " + key("camera_mode"), ""});
-		add({"Close targeted / focused app", "Super+W / F10", ""});
-		add({"Save, discard or cancel close", "Arrows / Enter / Esc", ""});
+		add({"Close app you see / are using", "Super+W / F10", ""});
+		add({"Choose in a close prompt", "Arrows / Enter / Esc", ""});
 		add({"Swap / switch / tile / resize app", "F6 / F7 / F8 / F9", ""});
 		add({"Walk / pause and settings", "Esc", ""});
-		add({"Essentials or Full in Terminal", "blockyos-profile", ""});
-		add({"Choose agent in Terminal", "blockyos-agent --choose", ""});
+		add({"Add sets of apps, in Terminal", "blockyos-profile", ""});
+		add({"Change default agent, in Terminal", "blockyos-agent --choose", ""});
 	}
 	if (!guide && !exact && !query.empty())
 		add({"BlockyOS Settings", "Esc > Settings", "", true});
@@ -483,8 +588,12 @@ bool Workstation::shortcut(const SEvent &event, int code)
 		palette = true;
 		input->clear();
 		listCommands(exact);
-		if (exact && rows.empty())
-			message = "Unavailable. Use blockyos-profile in Terminal.";
+		if (exact && rows.empty()) {
+			const auto *app = findApp(query);
+			message = std::string(app ? app->title : "That app") + " isn't installed.";
+			if (app && catalog.count(app->get))
+				rows.push_back({app->get_label, "", app->get});
+		}
 		return true;
 	}
 	if (!block_app.empty()) {
@@ -564,15 +673,13 @@ void Workstation::listBlocks(Client *client, const std::string &app)
 		auto *s = occupant(pos);
 		if (s && s->socket)
 			return true; // The two dedicated login-session displays stay reserved.
-		const bool generic = node == "blockyos:app_block" || node == "blockyos:app_store";
-		std::string title = generic ? "App Block" : node.substr(9) + " block";
-		title[0] = std::toupper(static_cast<unsigned char>(title[0]));
-		if (pos.Z == 3 && pos.X >= 0 && pos.X <= 2 && (pos.Y == 1 || pos.Y == 2))
-			title = "Desk / " + title;
-		title += "   (" + to_string(pos.X) + ", " + to_string(pos.Y) + ", " + to_string(pos.Z) + ")";
+		const auto *screen = findScreen(node);
+		const int steps = std::lround(std::sqrt(float(pos.getDistanceFromSQ(here))));
+		std::string title = std::string(screen ? screen->title : "App Block") + "   " +
+				to_string(steps) + (steps == 1 ? " block away" : " blocks away");
 		auto name = s ? catalog.find(s->role) : catalog.end();
-		std::string status = s ? "Busy / " + caption(name == catalog.end() ? s->role : name->second) :
-				generic ? "Free" : "Free / temporary";
+		std::string status = s ? "In use   " +
+				caption(name == catalog.end() ? s->role : name->second) : "Free";
 		blocks.push_back({pos, node, title, status, s ? s->surface : 0});
 		return true;
 	};
@@ -597,7 +704,7 @@ void Workstation::launchShortcut(Client *client, const std::string &app)
 	if (!catalog.count(app)) {
 		palette = true;
 		block_app.clear();
-		message = "App unavailable. Review installed tools in Terminal.";
+		message = "That app isn't installed.";
 		return;
 	}
 	auto &map = client->getEnv().getClientMap();
@@ -605,9 +712,9 @@ void Workstation::launchShortcut(Client *client, const std::string &app)
 	auto launch = [&](v3s16 pos, const std::string &node) {
 		activate({pos, node, app});
 		launcher_start = mode == Mode::Starting;
-		if (!launcher_start && ready) {
+		if (mode == Mode::Walking && ready) {
 			palette = true;
-			message = "Cannot open another window. Close an app first.";
+			message = "Too many apps are open. Close one first.";
 		}
 	};
 	if (!block_app.empty()) {
@@ -617,7 +724,7 @@ void Workstation::launchShortcut(Client *client, const std::string &app)
 		if (block.node != def->get(map.getNode(block.pos)).name ||
 				(s ? s->surface : 0) != block.surface || (s && s->socket)) {
 			listBlocks(client, app);
-			message = "Display changed. Choose a block again.";
+			message = "That block changed. Choose again.";
 		} else if (s) {
 			openStation(*s);
 		} else {
@@ -676,15 +783,14 @@ void Workstation::drawPalette()
 	const bool picking = !block_app.empty();
 	const size_t index = picking ? block_cursor : cursor;
 	const size_t total = picking ? blocks.size() : rows.size();
-	label(0, picking ? "BlockyOS   /   Choose a block" :
-			guide ? "BlockyOS   /   Keyboard shortcuts" : "BlockyOS   /   Applications", mint);
+	label(0, picking ? "Choose a block" : guide ? "Keyboard shortcuts" : "Apps", mint);
 	label(0, to_string(total ? index+1 : 0) + " / " + to_string(total), gold, true);
 	driver->draw2DRectangle({255, 73, 48, 31}, {x+8,y+line,x+width-8,y+2*line});
 	if (picking) {
 		auto name = catalog.find(block_app);
 		label(1, "Open   " + caption(name == catalog.end() ? block_app : name->second), cream);
 	} else {
-		label(1, query.empty() ? "Type to search..." : query + "_", cream);
+		label(1, query.empty() ? "Search" : query + "_", cream);
 	}
 	const size_t first = index / visible * visible;
 	for (size_t i = first; i < total && i < first+visible; ++i) {
@@ -695,30 +801,24 @@ void Workstation::drawPalette()
 		label(r, picking ? blocks[i].status : rows[i].keys, gold, true);
 	}
 	if (!total)
-		label(2, picking ? "Place an App Block nearby or return to the desk." :
-				"No matches. Backspace edits your search.", cream);
+		label(2, picking ? "No app blocks nearby. Place one first." : "No matches", cream);
 	if (picking) {
 		const bool busy = total && blocks[index].surface;
-		label(visible+2, !message.empty() ? message : busy ?
-				"Enter   Focus occupant      Super+W   Close menu" :
-				"Free screens return to their original role when closed.", mint);
-		label(visible+3, busy || !total ? "Up / Down   Select      Esc   Back to results" :
-				"Up / Down   Select      Enter   Open here      Esc   Back", gold);
+		label(visible+2, message, mint);
+		label(visible+3, busy ? "Enter   Go to app      Super+W   Close it      Esc   Back" :
+				total ? "Enter   Open here      Esc   Back" : "Esc   Back", gold);
 		return;
 	}
-	label(visible+2, !message.empty() ? message : guide ?
-			"Type to filter      Up / Down   Browse      Esc   Walk" :
-			cursor < rows.size() && rows[cursor].app.rfind("agent", 0) == 0 ?
-			"Agent can read files and run commands as you." :
-			"Up / Down   Select      Enter   Open      Esc   Walk", mint);
-	label(visible+3, guide ? "Tab   Search apps" :
-			cursor < rows.size() && rows[cursor].settings ? "Tab   Keyboard shortcuts" :
-			"Tab   Keyboard shortcuts      Shift+Enter   Choose block", gold);
+	const std::string app = cursor < rows.size() ? rows[cursor].app : "";
+	label(visible+2, !message.empty() ? message : isAgent(app) ? AGENT_NOTE : "", mint);
+	label(visible+3, guide ? "Tab   Apps      Esc   Close" : app.empty() ?
+			"Enter   Open      Tab   Shortcuts      Esc   Close" :
+			"Enter   Open      Shift+Enter   Choose block      Tab   Shortcuts      Esc   Close", gold);
 }
 
 void Workstation::promptClose(Station &station)
 {
-	if (!station.visible || !station.surface || !station.texture)
+	if (!station.visible || !station.surface)
 		return;
 	resume_on_cancel = mode == Mode::Typing;
 	leave();
@@ -766,7 +866,7 @@ void Workstation::closeKey(int code, bool shift)
 		if (editor)
 			request["save"] = save;
 		if (sendMessage(request.toStyledString()) && palette)
-			message = "Close requested. Enter to check the app.";
+			message = "Asked the app to close. It may need you to save.";
 	}
 }
 
@@ -780,10 +880,12 @@ void Workstation::drawClose()
 	const int height = g_fontengine->getTextHeight(spec);
 	const int line = std::min(height + 24, sh / 8);
 	const int w = std::min(sw - 32, height * 32);
-	const int x = (sw-w)/2, y = (sh-line*7)/2;
+	const bool editor = closing->role == "editor";
+	const int lines = editor ? 7 : 6;
+	const int x = (sw-w)/2, y = (sh-line*lines)/2;
 	const video::SColor cream(255, 255, 245, 215), gold(255, 247, 195, 109);
 	driver->draw2DRectangle({152, 13, 20, 16}, {0,0,sw,sh});
-	panel(driver, {x-8,y-8,x+w+8,y+7*line+8}, {255, 54, 32, 23});
+	panel(driver, {x-8,y-8,x+w+8,y+lines*line+8}, {255, 54, 32, 23});
 	auto label = [&](int row, const std::string &text, video::SColor color) {
 		auto wide = utf8_to_wide(text);
 		core::rect<s32> box(x+8, y+row*line, x+w-8, y+(row+1)*line);
@@ -791,7 +893,6 @@ void Workstation::drawClose()
 		font->draw(wide.c_str(), box, color, true, true, &box);
 	};
 	const auto name = catalog.find(closing->role);
-	const bool editor = closing->role == "editor";
 	plank(driver, x, y, w, line);
 	label(0, "Close " + caption(name == catalog.end() ? closing->role : name->second) + "?", gold);
 	label(1, editor ? "Save changes before closing?" : "Unsaved work may be lost.", cream);
@@ -803,11 +904,11 @@ void Workstation::drawClose()
 		else
 			panel(driver, box, {255, 103, 61, 37});
 		std::string action = i == 0 ? "[C]  Cancel" :
-				i == 1 ? (editor ? "[S]  Save all and close" : "[S]  Save in app") :
-				(editor ? "[D]  Discard all edits" : "Request close");
+				i == 1 ? (editor ? "[S]  Save all and close" : "[S]  Go back and save") :
+				(editor ? "[D]  Discard all edits" : "Close app");
 		label(i+2, i == close_choice ? ">  " + action + "  <" : action, cream);
 	}
-	label(5, editor ? "New file?  Ctrl+[  then  :w name.txt  and Enter" :
-			"Save in app returns you to its window.", gold);
-	label(6, "Up / Down   Select     Enter   Confirm     Esc   Back", cream);
+	if (editor)
+		label(5, "New file?  Ctrl+[  then  :w name.txt  and Enter", gold);
+	label(lines-1, "Up / Down, then Enter", gold);
 }
