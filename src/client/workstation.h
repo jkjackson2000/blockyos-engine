@@ -6,6 +6,7 @@
 #include <IrrlichtDevice.h>
 #include <ITexture.h>
 #include "irrlichttypes_bloated.h"
+#include "util/pointedthing.h"
 #include <chrono>
 #include <optional>
 #include <deque>
@@ -16,7 +17,7 @@
 #include <vector>
 
 class InputHandler;
-struct PointedThing;
+class GenericCAO;
 class Client;
 namespace Json { class Value; }
 
@@ -25,12 +26,14 @@ namespace Json { class Value; }
 class Workstation final : public IEventReceiver
 {
 public:
-	Workstation(IrrlichtDevice *device, InputHandler *input);
+	Workstation(IrrlichtDevice *device, InputHandler *input, Client *client);
+	void agentResult(const std::string &body);
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
 	bool capturesInput() const { return closing || palette || mode != Mode::Walking; }
 	void updateTarget(Client *client, const PointedThing &pointed);
+	void usedObject(const GenericCAO *object);
 	// True if a local dig must not go ahead. Asks to close a running app.
 	bool guardDig(Client *client, v3s16 pos);
 	void drawBlock(v3s16 offset);
@@ -60,6 +63,18 @@ private:
 		v2s32 layout_size{};
 		bool save_requested = false;
 	};
+	Client *game;
+	bool agents = false;
+	std::optional<PointedThing> talk_target;
+	bool use_character = false;
+	Clock::time_point right_click{};
+	struct PendingAction {
+		u64 request;
+		std::string action;
+	};
+	std::map<u32, PendingAction> actions;
+	void character(const Station &station, bool spawn);
+	bool agentRequest(const Station &station, const Json::Value &msg);
 	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
 		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},

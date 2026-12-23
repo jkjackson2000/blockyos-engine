@@ -3,6 +3,7 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "server.h"
+#include "agent_session.h"
 
 #include "activeobject.h"
 #include "chat_interface.h"
@@ -1644,7 +1645,7 @@ void Server::SendShowFormspecMessage(session_t peer_id, const std::string &forms
 				(it->second == formname || formname.empty())) {
 			m_formspec_state_data.erase(peer_id);
 		}
-	} else {
+	} else if (formname != "blockyos:agent_result" || !isAgentSession(*this)) {
 		m_formspec_state_data[peer_id] = formname;
 	}
 	pkt.putLongString(formspec);

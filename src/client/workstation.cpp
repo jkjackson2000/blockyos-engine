@@ -17,6 +17,7 @@
 #include "util/string.h"
 #include "nodedef.h"
 #include "util/pointedthing.h"
+#include "client/content_cao.h"
 #include "log.h"
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
@@ -86,9 +87,9 @@ u32 readLE(const char *bytes)
 }
 }
 
-Workstation::Workstation(IrrlichtDevice *device, InputHandler *input) :
+Workstation::Workstation(IrrlichtDevice *device, InputHandler *input, Client *client) :
 	device(device), previous(device->getEventReceiver()), input(input),
-	driver(device->getVideoDriver())
+	driver(device->getVideoDriver()), game(client)
 {
 	device->setEventReceiver(this);
 }
@@ -101,6 +102,8 @@ Workstation::~Workstation()
 
 void Workstation::resetSurface(Station &station)
 {
+	character(station, false);
+	actions.erase(station.surface);
 	if (station.texture)
 		driver->removeTexture(station.texture);
 	station.texture = nullptr;
@@ -130,7 +133,8 @@ void Workstation::disconnect()
 		resetSurface(station);
 		station.opening = opening;
 	}
-	ready = synced = false;
+	ready = synced = agents = false;
+	right_click = {};
 	palette = super = launcher_start = false;
 	block_app.clear();
 	pending_app.clear();
@@ -242,6 +246,11 @@ bool Workstation::OnEvent(const SEvent &event)
 			input->clear();
 			return true;
 		}
+		// Enter also talks to a character, as it opens an app.
+		if (talk_target && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
+			use_character = true;
+			return true;
+		}
 		if (targeted && targeted->surface && super && code == KEY_W &&
 				event.KeyInput.PressedDown) {
 			promptClose(*targeted);
@@ -290,7 +299,7 @@ void Workstation::step(bool enabled)
 			return;
 		fd = connectLocal("bridge-0.sock");
 		deadline = Clock::now() + std::chrono::seconds(1);
-		if (fd < 0 || !sendMessage(R"({"type":"hello","version":1})"))
+		if (fd < 0 || !sendMessage(R"({"type":"hello","version":2})"))
 			return;
 	}
 	if (!active) {
@@ -364,8 +373,13 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	if (size && type != "frame")
 		return false;
 	const auto &id = msg["surface"];
-	if (type == "hello")
-		return msg["version"] == 1;
+	if (type == "hello") {
+		agents = msg["version"] == 2;
+		if (agents)
+			for (const auto &s : stations)
+				character(s, true);
+		return agents || msg["version"] == 1;
+	}
 	if (type == "catalog_sync" || type == "catalog_upsert") {
 		auto store = [this](const Json::Value &entry) {
 			if (entry["app_key"].isString() && entry["name"].isString())
@@ -419,12 +433,14 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 			if (!app)
 				return false;
 			app->surface = id.asUInt();
+			character(*app, true);
 			return true;
 		}
 		// Only the compositor labels surfaces, including after a reconnect.
 		for (auto &candidate : stations) {
 			if (candidate.socket && msg["role"] == candidate.role && !candidate.surface) {
 				candidate.surface = id.asUInt();
+				character(candidate, true);
 				if (mode == Mode::Starting && selected == &candidate)
 					deadline = Clock::now() + std::chrono::seconds(8);
 				return true;
@@ -435,6 +451,8 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	if (!station)
 		return false;
 	const u32 surface = station->surface;
+	if (type == "agent_request" || type == "agent_cancel")
+		return agents && agentRequest(*station, msg);
 	if (type == "pointer_position") {
 		if (station == selected && msg["x"].isInt() && msg["y"].isInt()) {
 			cursor_x = msg["x"].asInt();
@@ -526,33 +544,62 @@ bool Workstation::isScreen(const std::string &name)
 			name == "blockyos:monitor";
 }
 
+static bool isCharacter(const GenericCAO *object)
+{
+	return object && !object->isPlayer() && object->getProperties().is_visible &&
+			object->getProperties().visual == OBJECTVISUAL_MESH &&
+			object->getProperties().mesh == "blockyos_character.glb";
+}
+
+void Workstation::usedObject(const GenericCAO *object)
+{
+	// Only using a character may open a conversation.
+	right_click = isCharacter(object) ? Clock::now() : Clock::time_point{};
+}
+
 void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
+	const auto object_at = [&] (const PointedThing &p) {
+		return p.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
+				client->getEnv().getActiveObject(p.object_id)) : nullptr;
+	};
+	// Talk to the character that was aimed at, even if the view has moved since.
+	if (use_character && talk_target && ready && active && !isMenuActive()) {
+		if (auto *object = object_at(*talk_target); isCharacter(object)) {
+			usedObject(object);
+			client->interact(INTERACT_PLACE, *talk_target);
+		}
+	}
+	use_character = false;
+	talk_target = isCharacter(object_at(pointed)) ?
+			std::optional<PointedThing>(pointed) : std::nullopt;
 	const auto pos = pointed.node_undersurface;
-	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
-			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
+	const auto *def = map.getNodeDefManager();
+	const auto name_at = [&] (v3s16 p) -> const std::string & {
+		return def->get(map.getNode(p)).name;
+	};
+	const bool on_node = pointed.type == POINTEDTHING_NODE;
+	const bool menus = ready && active && !isMenuActive();
+	// A press opens the block it was made on, even if the view has moved since.
 	// A node can supply the inventory location only. Files require a second,
 	// local action inside the client-created menu.
-	if (open_chest && on_chest && chest == pos && ready && active && !isMenuActive())
-		showChest(client, pos);
+	if (open_chest && chest && name_at(*chest) == "blockyos:chest" && menus)
+		showChest(client, *chest);
 	open_chest = false;
-	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
-	const auto *def = map.getNodeDefManager();
-	const auto &node = def->get(map.getNode(pos)).name;
-	if (pick_app && screen == pos && pointed.type == POINTEDTHING_NODE &&
-			isScreen(node) && ready && active && !isMenuActive())
-		showApps(client, pos, node);
-	pick_app = false;
-	screen = pointed.type == POINTEDTHING_NODE && isScreen(node) ?
+	chest = on_node && name_at(pos) == "blockyos:chest" ?
 			std::optional<v3s16>(pos) : std::nullopt;
+	if (pick_app && screen && isScreen(name_at(*screen)) && menus)
+		showApps(client, *screen, name_at(*screen));
+	pick_app = false;
+	screen = on_node && isScreen(name_at(pos)) ? std::optional<v3s16>(pos) : std::nullopt;
 	if (choice && !choice->app.empty() && isMenuActive()) {
 		// Picked from the list. Close the form, then launch on the next frame.
 		if (auto *menu = dynamic_cast<GUIFormSpecMenu *>(g_menumgr.tryGetTopMenu()))
 			menu->quitMenu();
 	} else if (choice && !choice->app.empty()) {
-		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
+		if (menus && name_at(choice->pos) == choice->node)
 			activate(*choice);
 		choice.reset();
 	}
@@ -719,4 +766,197 @@ void Workstation::drawFocused()
 	if (mode != Mode::Typing || !selected || !selected->texture)
 		return;
 	drawWindows();
+}
+
+namespace {
+bool agentRole(const std::string &role)
+{
+	return role == "agent" || role.rfind("agent:", 0) == 0;
+}
+
+std::string compact(const Json::Value &value)
+{
+	Json::StreamWriterBuilder builder;
+	builder["indentation"] = "";
+	return Json::writeString(builder, value);
+}
+
+bool coordinate(const Json::Value &v)
+{
+	return v.isInt() && v.type() != Json::realValue && v.asInt() >= -31000 && v.asInt() <= 31000;
+}
+
+bool position(const Json::Value &v)
+{
+	return v.isArray() && v.size() == 3 && coordinate(v[0]) && coordinate(v[1]) &&
+			coordinate(v[2]);
+}
+
+bool nodeName(const Json::Value &v)
+{
+	if (!v.isString())
+		return false;
+	const auto name = v.asString();
+	return name.size() > 9 && name.size() <= 105 && name.rfind("blockyos:", 0) == 0 &&
+			name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", 9) == std::string::npos;
+}
+
+bool validArgs(const std::string &action, const Json::Value &args)
+{
+	if (!args.isObject())
+		return false;
+	if (action == "come_here")
+		return args.empty();
+	if (action == "look")
+		return args.size() == 1 && coordinate(args["radius"]) &&
+				args["radius"].asInt() >= 1 && args["radius"].asInt() <= 12;
+	if (action == "say")
+		return args.size() == 1 && args["text"].isString() &&
+				utf8_to_wide(args["text"].asString()).size() <= 120;
+	if (action == "status")
+		return args.size() == 1 && (args["state"] == "working" ||
+				args["state"] == "waiting" || args["state"] == "done");
+	if (!coordinate(args["x"]) || !coordinate(args["y"]) || !coordinate(args["z"]))
+		return false;
+	if (action == "place")
+		return args.size() == 4 && nodeName(args["node"]);
+	return args.size() == 3 && (action == "walk_to" || action == "face" || action == "dig");
+}
+
+bool validData(const std::string &action, const Json::Value &status,
+		const Json::Value &data, const NodeDefManager *def)
+{
+	if (!data.isObject())
+		return false;
+	if (status != "ok")
+		return data.empty() && (status == "blocked" || status == "too_far" ||
+				status == "protected" || status == "no_item" || status == "limit" ||
+				status == "cancelled" || status == "timeout" ||
+				status == "unavailable" || status == "invalid");
+	auto registered = [def](const Json::Value &v) {
+		return v == "blockyos:unknown" ||
+				(nodeName(v) && def->get(v.asString()).name == v.asString());
+	};
+	if (action == "dig")
+		return data.size() == 1 && registered(data["node"]);
+	if (action == "walk_to" || action == "come_here")
+		return data.size() == 1 && position(data["position"]);
+	if (action != "look")
+		return data.empty();
+	const auto &blocks = data["blocks"];
+	if (data.size() != 5 || !position(data["position"]) || !position(data["person"]) ||
+			!coordinate(data["facing"]) || data["facing"].asInt() < 0 ||
+			data["facing"].asInt() >= 360 || !data["truncated"].isBool() ||
+			!blocks.isArray() || blocks.size() > 400)
+		return false;
+	for (const auto &b : blocks)
+		if (!b.isArray() || b.size() != 4 || !coordinate(b[0]) || !coordinate(b[1]) ||
+				!coordinate(b[2]) || !registered(b[3]))
+			return false;
+	return true;
+}
+} // namespace
+
+void Workstation::character(const Station &station, bool spawn)
+{
+	if (!agents || !station.surface || !agentRole(station.role))
+		return;
+	Json::Value msg;
+	msg["type"] = spawn ? "spawn" : "despawn";
+	msg["surface"] = station.surface;
+	msg["pos"].append(station.anchor.X);
+	msg["pos"].append(station.anchor.Y);
+	msg["pos"].append(station.anchor.Z);
+	game->sendInventoryFields("blockyos:agent", {{"json", compact(msg)}});
+}
+
+bool Workstation::agentRequest(const Station &station, const Json::Value &msg)
+{
+	if (!agentRole(station.role) || !msg["request"].isUInt64() ||
+			msg["request"].type() == Json::realValue || !msg["request"].asUInt64())
+		return false;
+	const u64 request = msg["request"].asUInt64();
+	if (msg["type"] == "agent_cancel") {
+		if (msg.size() != 3)
+			return false;
+		auto it = actions.find(station.surface);
+		if (it == actions.end() || it->second.request != request)
+			return true;
+		actions.erase(it);
+	} else {
+		if (msg.size() != 5 || !msg["action"].isString() ||
+				!validArgs(msg["action"].asString(), msg["args"]) ||
+				actions.count(station.surface))
+			return false;
+		actions[station.surface] = {request, msg["action"].asString()};
+	}
+	game->sendInventoryFields("blockyos:agent", {{"json", compact(msg)}});
+	return true;
+}
+
+void Workstation::agentResult(const std::string &body)
+{
+	if (!agents || body.size() > 65536)
+		return;
+	Json::CharReaderBuilder builder;
+	builder["failIfExtra"] = true;
+	builder["rejectDupKeys"] = true;
+	builder["stackLimit"] = 32;
+	Json::Value parsed;
+	try {
+		std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+		if (!reader->parse(body.data(), body.data() + body.size(), &parsed, nullptr))
+			return;
+	} catch (const Json::Exception &) {
+		return;
+	}
+	const auto &msg = parsed;
+	if (!msg.isObject())
+		return;
+	if (msg["type"] == "ready" && msg.size() == 1) {
+		for (const auto &s : stations)
+			character(s, true);
+		return;
+	}
+	if (!msg["surface"].isUInt() || msg["surface"].type() == Json::realValue)
+		return;
+	const auto surface = msg["surface"].asUInt();
+	if (msg["type"] == "stop" && msg.size() == 2) {
+		for (const auto &s : stations)
+			if (s.surface == surface && agentRole(s.role))
+				sendMessage(R"({"type":"agent_stop","surface":)" + std::to_string(surface) + "}");
+		return;
+	}
+	if (msg["type"] == "talk" && msg.size() == 2) {
+		if (!active || capturesInput() || isMenuActive() || !device->isWindowFocused() ||
+				right_click == Clock::time_point{} ||
+				Clock::now() - right_click > std::chrono::milliseconds(500))
+			return;
+		right_click = {};
+		for (auto &s : stations) {
+			if (s.surface == surface && s.texture && agentRole(s.role)) {
+				openStation(s);
+				break;
+			}
+		}
+		return;
+	}
+	auto it = actions.find(surface);
+	if (it == actions.end() || msg["type"] != "agent_result" ||
+			!msg["request"].isUInt64() || msg["request"].type() == Json::realValue ||
+			msg["request"].asUInt64() != it->second.request)
+		return;
+	auto reply = msg;
+	if (msg.size() != 5 || !msg["status"].isString() || !msg.isMember("data") ||
+			!validData(it->second.action, msg["status"], msg["data"],
+			game->getNodeDefManager())) {
+		reply = Json::objectValue;
+		reply["type"] = "agent_result";
+		reply["surface"] = surface;
+		reply["request"] = msg["request"];
+		reply["status"] = "invalid";
+		reply["data"] = Json::objectValue;
+	}
+	actions.erase(it);
+	sendMessage(compact(reply));
 }

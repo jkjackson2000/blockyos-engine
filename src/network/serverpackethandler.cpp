@@ -4,6 +4,7 @@
 
 #include "chatmessage.h"
 #include "server.h"
+#include "agent_session.h"
 #include "serverenvironment.h"
 #include "log.h"
 #include "emerge.h"
@@ -1395,7 +1396,8 @@ void Server::handleCommand_InventoryFields(NetworkPacket* pkt)
 		return;
 	}
 
-	if (client_formspec_name.empty()) { // pass through inventory submits
+	if (client_formspec_name.empty() ||
+			(client_formspec_name == "blockyos:agent" && isAgentSession(*this))) {
 		m_script->on_playerReceiveFields(playersao, client_formspec_name, fields);
 		return;
 	}
