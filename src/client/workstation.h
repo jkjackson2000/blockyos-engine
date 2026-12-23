@@ -17,6 +17,7 @@
 
 class InputHandler;
 struct PointedThing;
+class GenericCAO;
 class Client;
 namespace Json { class Value; }
 
@@ -39,6 +40,7 @@ public:
 		return closing || palette || mode != Mode::Walking;
 	}
 	void updateTarget(Client *client, const PointedThing &pointed);
+	void usedObject(const GenericCAO *object);
 	// True if a local dig must not go ahead. Asks to close a running app.
 	bool guardDig(Client *client, v3s16 pos);
 	void drawBlock(v3s16 offset);
@@ -87,6 +89,7 @@ private:
 	void drawPermission();
 	void drawAccess();
 #endif
+	bool character_aimed = false, use_character = false;
 	Clock::time_point right_click{};
 	struct PendingAction {
 		u64 request;

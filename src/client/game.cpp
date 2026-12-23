@@ -3297,6 +3297,10 @@ void Game::handlePointingAtObject(const PointedThing &pointed, const ItemStack &
 		}
 	} else if (wasKeyDown(KeyType::PLACE)) {
 		infostream << "Pressed place button while pointing at object" << std::endl;
+#if defined(__linux__) && !defined(__ANDROID__)
+		if (m_workstation)
+			m_workstation->usedObject(dynamic_cast<GenericCAO *>(runData.selected_object));
+#endif
 		client->interact(INTERACT_PLACE, pointed);  // place
 	}
 }
