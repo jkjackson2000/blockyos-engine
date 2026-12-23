@@ -515,7 +515,7 @@ void Game::run()
 	std::unique_ptr<Workstation> workstation;
 	if (simple_singleplayer_mode && server && server->getGameSpec()->id == "blockyos" &&
 			getenv("BLOCKYOS_SESSION") && !strcmp(getenv("BLOCKYOS_SESSION"), "1"))
-		workstation = std::make_unique<Workstation>(device, input);
+		workstation = std::make_unique<Workstation>(device, input, client);
 	m_workstation = workstation.get();
 #endif
 	auto framemarker = FrameMarker("Game::run()-frame").started();
@@ -2280,6 +2280,11 @@ void Game::handleClientEvent_ShowFormSpec(ClientEvent *event, CameraOrientation 
 {
 	auto &fs = event->show_formspec;
 
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (m_workstation && *fs.formname == "blockyos:agent_result") {
+		m_workstation->agentResult(*fs.formspec);
+	} else
+#endif
 	if (fs.formname->empty() && !fs.formspec->empty()) {
 		m_game_formspec.showPlayerInventory(fs.formspec);
 	} else {

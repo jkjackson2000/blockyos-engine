@@ -24,7 +24,8 @@ namespace Json { class Value; }
 class Workstation final : public IEventReceiver
 {
 public:
-	Workstation(IrrlichtDevice *device, InputHandler *input);
+	Workstation(IrrlichtDevice *device, InputHandler *input, Client *client);
+	void agentResult(const std::string &body);
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
@@ -59,6 +60,16 @@ private:
 		v2s32 layout_size{};
 		bool save_requested = false;
 	};
+	Client *game;
+	bool agents = false;
+	Clock::time_point right_click{};
+	struct PendingAction {
+		u64 request;
+		std::string action;
+	};
+	std::map<u32, PendingAction> actions;
+	void character(const Station &station, bool spawn);
+	bool agentRequest(const Station &station, const Json::Value &msg);
 	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
 		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},
