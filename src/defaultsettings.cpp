@@ -147,17 +147,17 @@ void set_default_settings()
 	settings->setDefault("keymap_aux1", "SYSTEM_SCANCODE_224|GAMEPAD_BUTTON_2"); // KEY_LCONTROL|Gamepad West
 	settings->setDefault("keymap_chat", "SYSTEM_SCANCODE_23"); // KEY_KEY_T
 	settings->setDefault("keymap_cmd", "SYSTEM_SCANCODE_56"); // /
-	settings->setDefault("keymap_cmd_local", "SYSTEM_SCANCODE_55"); // .
+	settings->setDefault("keymap_cmd_local", "");
 	settings->setDefault("keymap_minimap", "SYSTEM_SCANCODE_25|GAMEPAD_BUTTON_4"); // KEY_KEY_V|Gamepad Back
-	settings->setDefault("keymap_console", "SYSTEM_SCANCODE_67"); // KEY_F10
+	settings->setDefault("keymap_console", "");
 
-	// see <https://github.com/luanti-org/luanti/issues/12792>
-	settings->setDefault("keymap_rangeselect", has_touch ? "SYSTEM_SCANCODE_21" : ""); // KEY_KEY_R
+	// BlockyOS leaves developer and privileged controls available for explicit binding.
+	settings->setDefault("keymap_rangeselect", "");
 
-	settings->setDefault("keymap_freemove", "SYSTEM_SCANCODE_14|GAMEPAD_BUTTON_13"); // KEY_KEY_K|D-Pad Left
+	settings->setDefault("keymap_freemove", "");
 	settings->setDefault("keymap_pitchmove", "");
-	settings->setDefault("keymap_fastmove", "SYSTEM_SCANCODE_13"); // KEY_KEY_J
-	settings->setDefault("keymap_noclip", "SYSTEM_SCANCODE_11"); // KEY_KEY_H
+	settings->setDefault("keymap_fastmove", "");
+	settings->setDefault("keymap_noclip", "");
 	settings->setDefault("keymap_hotbar_next", "SYSTEM_SCANCODE_17|GAMEPAD_BUTTON_10"); // KEY_KEY_N|Gamepad RB
 	settings->setDefault("keymap_hotbar_previous", "SYSTEM_SCANCODE_5|GAMEPAD_BUTTON_9"); // KEY_KEY_B|Gamepad LB
 	settings->setDefault("keymap_mute", "SYSTEM_SCANCODE_16"); // KEY_KEY_M
@@ -167,14 +167,14 @@ void set_default_settings()
 	settings->setDefault("keymap_toggle_block_bounds", "");
 	settings->setDefault("keymap_toggle_hud", "SYSTEM_SCANCODE_58"); // KEY_F1
 	settings->setDefault("keymap_toggle_chat", "SYSTEM_SCANCODE_59"); // KEY_F2
-	settings->setDefault("keymap_toggle_fog", "SYSTEM_SCANCODE_60"); // KEY_F3
+	settings->setDefault("keymap_toggle_fog", "");
 #ifndef NDEBUG
 	settings->setDefault("keymap_toggle_update_camera", "SYSTEM_SCANCODE_61"); // KEY_F4
 #else
 	settings->setDefault("keymap_toggle_update_camera", "");
 #endif
-	settings->setDefault("keymap_toggle_debug", "SYSTEM_SCANCODE_62"); // KEY_F5
-	settings->setDefault("keymap_toggle_profiler", "SYSTEM_SCANCODE_63"); // KEY_F6
+	settings->setDefault("keymap_toggle_debug", "");
+	settings->setDefault("keymap_toggle_profiler", "");
 	settings->setDefault("keymap_camera_mode", "SYSTEM_SCANCODE_6"); // KEY_KEY_C
 	settings->setDefault("keymap_camera_yaw_left", "SYSTEM_SCANCODE_80|GAMEPAD_AXIS_MINUS_2"); // Right Joystick
 	settings->setDefault("keymap_camera_yaw_right", "SYSTEM_SCANCODE_79|GAMEPAD_AXIS_PLUS_2"); // Right Joystick

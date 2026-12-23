@@ -173,7 +173,7 @@ class Picker final : public TextDest {
 		for (bool get : {false, true})
 			for (auto &app : catalog)
 				if (isGet(app.first) == get)
-					apps.push_back(app);
+					apps.emplace_back(app);
 		string form = "size[8.4,9.6]" + string(PANEL_STYLE) +
 				"style_type[label;font=bold;font_size=*1.2]label[0.55,0.95;Choose an app]"
 				"style_type[label;font=normal;font_size=*1]" +
