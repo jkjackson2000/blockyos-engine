@@ -68,6 +68,9 @@ private:
 		bool visible = false;
 		// The world lost this block while its app was running.
 		bool lost = false;
+#ifdef BLOCKYOS_AGENT_APPS
+		bool private_browser = false;
+#endif
 		// Launched, but its first window has not arrived.
 		std::chrono::steady_clock::time_point opening{};
 		v2s32 layout_size{};
@@ -84,15 +87,16 @@ private:
 		int allow = 0;
 		Clock::time_point visible{}, arm_start{}, holding{};
 		Clock::duration held{};
-		bool mouse = false, outside = false;
-		int over_allow = 0, entered = 0;
+		bool mouse = false;
+		int over_allow = 0, entered = 0, last_move = -1;
 
 		void restart(Clock::time_point now)
 		{
 			arm_start = now;
 			holding = {};
 			allow = 0;
-			mouse = outside = false;
+			mouse = false;
+			last_move = -1;
 			entered = 0;
 		}
 		core::rect<s32> cancel_box{}, allow_box{}, always_box{};

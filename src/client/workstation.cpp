@@ -250,7 +250,7 @@ bool Workstation::OnEvent(const SEvent &event)
 			if (!active || !device->isWindowFocused() || isMenuActive() || code == KEY_ESC)
 				answerPermission(false);
 			else if (code == KEY_UP || code == KEY_DOWN)
-				p.allow = (p.allow + (code == KEY_DOWN ? 1 : p.own ? 2 : 1)) % (p.own ? 3 : 2);
+				p.allow = std::clamp(p.allow + (code == KEY_DOWN ? 1 : -1), 0, p.own ? 2 : 1);
 			else if (code == KEY_ENTER) {
 				if (!p.allow)
 					answerPermission(false);
@@ -286,8 +286,9 @@ bool Workstation::OnEvent(const SEvent &event)
 				if (p.mouse && (option != p.allow || mouse.Event == EMIE_LMOUSE_LEFT_UP))
 					p.holding = {};
 				if (mouse.Event == EMIE_MOUSE_MOVED && !mouse_buttons) {
-					p.entered = p.ready(now) && (p.outside || p.entered == option) ? option : 0;
-					p.outside = !over;
+					const bool crossed = p.last_move >= 0 && p.last_move != option;
+					p.entered = p.ready(now) && (crossed || p.entered == option) ? option : 0;
+					p.last_move = option;
 				}
 			}
 		}
@@ -539,6 +540,9 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 			if (!app)
 				return false;
 			app->surface = id.asUInt();
+#ifdef BLOCKYOS_AGENT_APPS
+			app->private_browser = msg["private_browser"].isString();
+#endif
 			character(*app, true);
 			return true;
 		}
@@ -725,6 +729,12 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		station.visible = station.socket ? name == station.node : isScreen(name);
 		station.lost = station.surface && !station.socket && !station.visible &&
 				name != "ignore"; // not loaded yet
+#ifdef BLOCKYOS_AGENT_APPS
+		if (station.lost && station.private_browser) {
+			sendMessage(R"({"type":"private_removed","surface":)" + std::to_string(station.surface) + "}");
+			station.private_browser = false;
+		}
+#endif
 		station.dir = block.getFaceDir(def) % 4;
 		if (station.visible && pointed.type == POINTEDTHING_NODE &&
 				pos == station.anchor && (station.socket || station.surface))
@@ -1164,6 +1174,11 @@ bool Workstation::appMessage(const Json::Value &msg)
 		permission = p;
 		if (!character || (!target && (surface || !p.own)) || !active || busy || isMenuActive()) {
 			answerPermission(false);
+			return true;
+		}
+		if (!surface && p.own && !browserBlock(agent)) {
+			permission.reset();
+			sendMessage(R"({"type":"app_no_block","request":)" + std::to_string(request) + "}");
 			return true;
 		}
 		if (msg["type"] != "app_prompt") {
