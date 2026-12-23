@@ -10,6 +10,7 @@
 #include <optional>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,8 @@ public:
 	void step(bool active);
 	bool capturesInput() const { return closing || palette || mode != Mode::Walking; }
 	void updateTarget(Client *client, const PointedThing &pointed);
+	// True if a local dig must not go ahead. Asks to close a running app.
+	bool guardDig(Client *client, v3s16 pos);
 	void drawBlock(v3s16 offset);
 	void drawFocused();
 	static std::string pauseForm();
@@ -50,6 +53,10 @@ private:
 		video::ITexture *texture = nullptr;
 		u32 surface = 0;
 		bool visible = false;
+		// The world lost this block while its app was running.
+		bool lost = false;
+		// Launched, but its first window has not arrived.
+		std::chrono::steady_clock::time_point opening{};
 		v2s32 layout_size{};
 		bool save_requested = false;
 	};
@@ -60,6 +67,11 @@ private:
 	std::map<std::string, std::string> catalog;
 	std::optional<v3s16> screen;
 	bool pick_app = false;
+	// Keys held when a menu opened. Letting go must not choose from it.
+	std::set<u32> held_keys, menu_keys;
+	// A free block the player is digging, or has just dug.
+	std::optional<v3s16> dug;
+	std::chrono::steady_clock::time_point dug_until{};
 	struct Choice {
 		v3s16 pos;
 		std::string node;
@@ -115,6 +127,8 @@ private:
 	Station *selected = nullptr;
 	int fd = -1;
 	bool ready = false;
+	// The compositor lists running apps before the first catalog.
+	bool synced = false;
 	bool active = false;
 	Mode mode = Mode::Walking;
 	u64 focus_request = 0;

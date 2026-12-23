@@ -516,6 +516,7 @@ void Game::run()
 	if (simple_singleplayer_mode && server && server->getGameSpec()->id == "blockyos" &&
 			getenv("BLOCKYOS_SESSION") && !strcmp(getenv("BLOCKYOS_SESSION"), "1"))
 		workstation = std::make_unique<Workstation>(device, input);
+	m_workstation = workstation.get();
 #endif
 	auto framemarker = FrameMarker("Game::run()-frame").started();
 
@@ -3302,6 +3303,19 @@ void Game::handleDigging(const PointedThing &pointed, const v3s16 &nodepos,
 	// See also: serverpackethandle.cpp, action == 2
 	LocalPlayer *player = client->getEnv().getLocalPlayer();
 	ClientMap &map = client->getEnv().getClientMap();
+#if defined(__linux__) && !defined(__ANDROID__)
+	// BlockyOS #86. Lua cannot see Linux processes, so check on every frame
+	// of a local dig, including the one that would complete it.
+	if (m_workstation && m_workstation->guardDig(client, nodepos)) {
+		if (runData.digging)
+			client->interact(INTERACT_STOP_DIGGING, pointed);
+		client->setCrack(-1, v3s16(0, 0, 0));
+		runData.digging = false;
+		runData.dig_time = 0;
+		runData.digging_blocked = true; // until the button is released
+		return;
+	}
+#endif
 	MapNode n = map.getNode(nodepos);
 	const auto &features = nodedef_manager->get(n);
 	const ItemStack &tool_item = selected_item.name.empty() ? hand_item : selected_item;

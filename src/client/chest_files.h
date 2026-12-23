@@ -60,6 +60,12 @@ class Files {
 		return syscall(SYS_openat2, home.value, path.c_str(), &how, sizeof(how));
 	}
 
+	static std::string taken()
+	{
+		return errno == EEXIST ? "That name is already used here." : strerror(errno);
+	}
+
+public:
 	static bool matches(const Entry &entry, const struct stat &now)
 	{
 		return entry.info.st_dev == now.st_dev && entry.info.st_ino == now.st_ino &&
@@ -67,7 +73,6 @@ class Files {
 				entry.info.st_ctim.tv_nsec == now.st_ctim.tv_nsec;
 	}
 
-public:
 	Files() : home(openHome()) {}
 
 	// Empty result means success. Return Linux errors to the player.
@@ -111,7 +116,7 @@ public:
 			return strerror(errno);
 		struct stat info;
 		if (fstat(file.value, &info) || !S_ISREG(info.st_mode) || !matches(entry, info))
-			return "File changed. Refresh first.";
+			return "This file changed. Select it again.";
 		data.clear();
 		char buf[8192];
 		while (data.size() < limit) {
@@ -129,27 +134,27 @@ public:
 			const std::string *text) const
 	{
 		if (!validName(name))
-			return "Use a visible name without slashes.";
+			return "Names can't start with a dot or contain a slash.";
 		Fd dir(resolve(path, true));
 		if (dir.value < 0)
 			return strerror(errno);
 		if (!text)
-			return mkdirat(dir.value, name.c_str(), 0700) ? strerror(errno) : "";
+			return mkdirat(dir.value, name.c_str(), 0700) ? taken() : "";
 
 		// O_EXCL also works on the live guest's overlay filesystem.
 		Fd file(openat(dir.value, name.c_str(),
 				O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
 		if (file.value < 0)
-			return strerror(errno);
+			return taken();
 		size_t offset = 0;
 		while (offset < text->size()) {
 			ssize_t n = write(file.value, text->data() + offset, text->size() - offset);
 			if (n <= 0)
-				return "Incomplete file. Check free space.";
+				return "The file is incomplete. Check free space.";
 			offset += n;
 		}
 		if (fsync(file.value))
-			return "Could not sync file. Check storage.";
+			return "The file may not be saved. Check storage.";
 		return {};
 	}
 
@@ -157,7 +162,7 @@ public:
 			const std::string &to, const std::string &name) const
 	{
 		if (!validName(name))
-			return "Use a visible name without slashes.";
+			return "Names can't start with a dot or contain a slash.";
 		Fd src(resolve(from, true));
 		if (src.value < 0)
 			return strerror(errno);
@@ -167,9 +172,9 @@ public:
 		struct stat info;
 		if (fstatat(src.value, entry.name.c_str(), &info, AT_SYMLINK_NOFOLLOW) ||
 				!matches(entry, info))
-			return "Selection changed. Refresh first.";
+			return "This item changed. Select it again.";
 		if (renameat2(src.value, entry.name.c_str(), dst.value, name.c_str(), RENAME_NOREPLACE))
-			return strerror(errno);
+			return taken();
 		return {};
 	}
 };
