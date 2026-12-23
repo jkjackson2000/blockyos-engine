@@ -246,9 +246,11 @@ bool Workstation::OnEvent(const SEvent &event)
 			input->clear();
 			return true;
 		}
-		// Only a use aimed at a character may open a conversation.
-		if (use)
-			right_click = character_aimed ? Clock::now() : Clock::time_point{};
+		// Enter also talks to a character, as it opens an app.
+		if (character_aimed && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
+			use_character = true;
+			return true;
+		}
 		if (targeted && targeted->surface && super && code == KEY_W &&
 				event.KeyInput.PressedDown) {
 			promptClose(*targeted);
@@ -542,14 +544,31 @@ bool Workstation::isScreen(const std::string &name)
 			name == "blockyos:monitor";
 }
 
+static bool isCharacter(const GenericCAO *object)
+{
+	return object && !object->isPlayer() && object->getProperties().is_visible &&
+			object->getProperties().visual == OBJECTVISUAL_MESH &&
+			object->getProperties().mesh == "blockyos_character.glb";
+}
+
+void Workstation::usedObject(const GenericCAO *object)
+{
+	// Only using a character may open a conversation.
+	right_click = isCharacter(object) ? Clock::now() : Clock::time_point{};
+}
+
 void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
 	auto *object = pointed.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
 			client->getEnv().getActiveObject(pointed.object_id)) : nullptr;
-	character_aimed = object && !object->isPlayer() &&
-			object->getProperties().mesh == "blockyos_character.glb";
+	character_aimed = isCharacter(object);
+	if (use_character && character_aimed && ready && active && !isMenuActive()) {
+		usedObject(object);
+		client->interact(INTERACT_PLACE, pointed);
+	}
+	use_character = false;
 	const auto pos = pointed.node_undersurface;
 	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
 			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
@@ -807,7 +826,8 @@ bool validData(const std::string &action, const Json::Value &status,
 				status == "cancelled" || status == "timeout" ||
 				status == "unavailable" || status == "invalid");
 	auto registered = [def](const Json::Value &v) {
-		return nodeName(v) && def->get(v.asString()).name == v.asString();
+		return v == "blockyos:unknown" ||
+				(nodeName(v) && def->get(v.asString()).name == v.asString());
 	};
 	if (action == "dig")
 		return data.size() == 1 && registered(data["node"]);
@@ -914,14 +934,18 @@ void Workstation::agentResult(const std::string &body)
 		return;
 	}
 	auto it = actions.find(surface);
-	if (it == actions.end() || msg["type"] != "agent_result" || msg.size() != 5 ||
+	if (it == actions.end() || msg["type"] != "agent_result" ||
 			!msg["request"].isUInt64() || msg["request"].type() == Json::realValue ||
-			msg["request"].asUInt64() != it->second.request ||
-			!msg["status"].isString() || !msg.isMember("data"))
+			msg["request"].asUInt64() != it->second.request)
 		return;
 	auto reply = msg;
-	if (!validData(it->second.action, msg["status"], msg["data"],
+	if (msg.size() != 5 || !msg["status"].isString() || !msg.isMember("data") ||
+			!validData(it->second.action, msg["status"], msg["data"],
 			game->getNodeDefManager())) {
+		reply = Json::objectValue;
+		reply["type"] = "agent_result";
+		reply["surface"] = surface;
+		reply["request"] = msg["request"];
 		reply["status"] = "invalid";
 		reply["data"] = Json::objectValue;
 	}
