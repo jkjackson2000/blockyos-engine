@@ -318,6 +318,15 @@ void TestCollision::testCollisionMoveSimple(IGameDef *gamedef)
 		UASSERTEQ(v3s16, ci.node_p, v3s16(0, 0, 0));
 	}
 
+	// A popped item rises and lands within one long server step.
+	pos   = fpos(4, 0.8f, 4);
+	speed = fpos(0, 2.2f, 0);
+	accel = fpos(0, -9.81f, 0);
+	res = collide(0.85f);
+	UASSERT(res.touching_ground);
+	UASSERTEQ_V3F(pos, fpos(4, 0.5f, 4));
+	UASSERTEQ_V3F(speed, fpos(0, 0, 0));
+
 	/* moving over ground, no gravity */
 	pos   = fpos(0, 0.5f, 0);
 	speed = fpos(-1.6f, 0, -1.7f);

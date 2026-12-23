@@ -6,6 +6,7 @@
 #include <IrrlichtDevice.h>
 #include <ITexture.h>
 #include "irrlichttypes_bloated.h"
+#include "util/pointedthing.h"
 #include <chrono>
 #include <optional>
 #include <deque>
@@ -16,7 +17,6 @@
 #include <vector>
 
 class InputHandler;
-struct PointedThing;
 class GenericCAO;
 class Client;
 namespace Json { class Value; }
@@ -109,7 +109,8 @@ private:
 	void drawPermission();
 	void drawAccess();
 #endif
-	bool character_aimed = false, use_character = false;
+	std::optional<PointedThing> talk_target;
+	bool use_character = false;
 	Clock::time_point right_click{};
 	struct PendingAction {
 		u64 request;
