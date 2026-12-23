@@ -201,10 +201,17 @@ void Workstation::openStation(Station &station)
 
 bool Workstation::OnEvent(const SEvent &event)
 {
-	if (event.EventType == EET_KEY_INPUT_EVENT && menu_key == event.KeyInput.SystemKeyCode) {
-		if (!event.KeyInput.PressedDown)
-			menu_key.reset();
-		return true;
+	if (event.EventType == EET_KEY_INPUT_EVENT) {
+		const u32 key = event.KeyInput.SystemKeyCode;
+		const bool ignored = menu_keys.count(key);
+		if (event.KeyInput.PressedDown) {
+			held_keys.insert(key);
+		} else {
+			held_keys.erase(key);
+			menu_keys.erase(key);
+		}
+		if (ignored)
+			return true;
 	}
 	if (!ready || !active || !device->isWindowFocused() || isMenuActive())
 		return previous->OnEvent(event);
@@ -219,8 +226,8 @@ bool Workstation::OnEvent(const SEvent &event)
 		const bool use = (mouse && event.MouseInput.Event == EMIE_RMOUSE_PRESSED_DOWN) ||
 				(keyboard && event.KeyInput.PressedDown && (code == KEY_ENTER ||
 				keySettingHasMatch("keymap_place", KeyPress(event.KeyInput))));
-		if (keyboard && use && (chest || (screen && !targeted)))
-			menu_key = event.KeyInput.SystemKeyCode;
+		if (use && (chest || (screen && !targeted)))
+			menu_keys = held_keys;
 		if (chest && use) {
 			open_chest = true;
 			input->clear();
