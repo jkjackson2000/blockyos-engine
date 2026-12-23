@@ -1027,7 +1027,7 @@ void Workstation::drawAccess()
 	auto *font = g_fontengine->getFont(spec);
 	int y = 14;
 	for (const auto &[id, grant] : grants) {
-		auto text = utf8_to_wide(grant.who + " is using " + grant.app + "    Super+Esc to stop");
+		auto text = utf8_to_wide(grant.who + " is using " + (grant.own ? "its own Browser" : grant.app) + "    Super+Esc to stop");
 		const auto size = font->getDimension(text.c_str());
 		const core::rect<s32> box(14, y, 38 + size.Width, y + size.Height + 16);
 		driver->draw2DRectangle({255, 54, 32, 23}, box);
