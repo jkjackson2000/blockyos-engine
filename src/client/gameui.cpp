@@ -171,8 +171,13 @@ void GameUI::update(const RunStats &stats, Client *client, MapDrawControl *draw_
 		if (m_guitext_info->getRelativePosition().getWidth() != width)
 			m_guitext_info->setRelativePosition(core::recti(x, center, x + width, bottom));
 		setStaticText(m_guitext_info, label);
-		const int height = std::min(m_guitext_info->getTextHeight() + 8, bottom - center - 24);
-		const int y = std::min(center + center / 3, bottom - height);
+		// Always leave room for one line. Longer text keeps its first lines.
+		const int room = std::max<int>(font->getDimension(L"Ay").Height + 8, bottom - center - 24);
+		const int text = m_guitext_info->getTextHeight() + 8;
+		const int height = std::min(text, room);
+		m_guitext_info->setTextAlignment(gui::EGUIA_CENTER,
+				text > room ? gui::EGUIA_UPPERLEFT : gui::EGUIA_CENTER);
+		const int y = std::max(center + 16, std::min(center + center / 3, bottom - height));
 		const core::recti rect(x, y, x + width, y + height);
 		if (m_guitext_info->getRelativePosition() != rect)
 			m_guitext_info->setRelativePosition(rect);

@@ -247,7 +247,7 @@ bool Workstation::OnEvent(const SEvent &event)
 			return true;
 		}
 		// Enter also talks to a character, as it opens an app.
-		if (character_aimed && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
+		if (talk_target && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
 			use_character = true;
 			return true;
 		}
@@ -561,14 +561,20 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
-	auto *object = pointed.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
-			client->getEnv().getActiveObject(pointed.object_id)) : nullptr;
-	character_aimed = isCharacter(object);
-	if (use_character && character_aimed && ready && active && !isMenuActive()) {
-		usedObject(object);
-		client->interact(INTERACT_PLACE, pointed);
+	const auto object_at = [&] (const PointedThing &p) {
+		return p.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
+				client->getEnv().getActiveObject(p.object_id)) : nullptr;
+	};
+	// Talk to the character that was aimed at, even if the view has moved since.
+	if (use_character && talk_target && ready && active && !isMenuActive()) {
+		if (auto *object = object_at(*talk_target); isCharacter(object)) {
+			usedObject(object);
+			client->interact(INTERACT_PLACE, *talk_target);
+		}
 	}
 	use_character = false;
+	talk_target = isCharacter(object_at(pointed)) ?
+			std::optional<PointedThing>(pointed) : std::nullopt;
 	const auto pos = pointed.node_undersurface;
 	const auto *def = map.getNodeDefManager();
 	const auto name_at = [&] (v3s16 p) -> const std::string & {

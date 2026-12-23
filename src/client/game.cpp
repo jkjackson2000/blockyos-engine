@@ -2769,7 +2769,7 @@ void Game::processPlayerInteraction(f32 dtime, bool show_hud)
 
 	// Input arrived before this frame's camera and movement step. Only a
 	// new crosshair press uses the displayed face. Holds follow the new ray.
-	const bool press = !g_touchcontrols && m_game_focused && !isMenuActive() &&
+	const bool press = !g_touchcontrols && m_game_focused &&
 			(wasKeyPressed(KeyType::DIG) || wasKeyPressed(KeyType::PLACE));
 	const PointedThing &pointed = press ? runData.pointed_old : aimed;
 
