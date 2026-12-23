@@ -80,18 +80,22 @@ private:
 		u64 request;
 		u32 agent, surface;
 		std::string who, app;
-		bool allow = false;
+		bool own = false;
+		int allow = 0;
 		Clock::time_point visible{}, arm_start{}, holding{};
 		Clock::duration held{};
-		bool mouse = false, over_allow = false, outside = false, entered = false;
+		bool mouse = false, outside = false;
+		int over_allow = 0, entered = 0;
 
 		void restart(Clock::time_point now)
 		{
 			arm_start = now;
 			holding = {};
-			allow = mouse = outside = entered = false;
+			allow = 0;
+			mouse = outside = false;
+			entered = 0;
 		}
-		core::rect<s32> cancel_box{}, allow_box{};
+		core::rect<s32> cancel_box{}, allow_box{}, always_box{};
 
 		bool ready(Clock::time_point now) const
 		{
@@ -105,6 +109,7 @@ private:
 	std::map<u32, Permission> grants;
 	bool appMessage(const Json::Value &msg);
 	void answerPermission(bool allow);
+	std::optional<v3s16> browserBlock(u32 agent);
 	void drawNormal();
 	void drawPermission();
 	void drawAccess();

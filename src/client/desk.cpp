@@ -925,6 +925,29 @@ void Workstation::drawClose()
 }
 
 #ifdef BLOCKYOS_AGENT_APPS
+// Use the launcher's screen and occupancy rules, without opening its
+// picker or sending an activation. Only the compositor can launch.
+std::optional<v3s16> Workstation::browserBlock(u32 agent)
+{
+	for (auto &s : stations) {
+		if (s.surface != agent || !s.visible)
+			continue;
+		auto &map = game->getEnv().getClientMap();
+		const auto *def = map.getNodeDefManager();
+		const v3s16 radius(8, 5, 8);
+		std::optional<v3s16> best;
+		map.forEachNodeInArea(s.anchor - radius, s.anchor + radius, [&](v3s16 pos, MapNode n) {
+			if (!(dug == pos && Clock::now() < dug_until) && !occupant(pos) &&
+					isScreen(def->get(n).name) &&
+					(!best || pos.getDistanceFromSQ(s.anchor) < best->getDistanceFromSQ(s.anchor)))
+				best = pos;
+			return true;
+		});
+		return best;
+	}
+	return {};
+}
+
 void Workstation::drawPermission()
 {
 	const auto screen = driver->getScreenSize();
@@ -933,21 +956,23 @@ void Workstation::drawPermission()
 	spec.allow_server_media = false;
 	auto *font = g_fontengine->getFont(spec);
 	const int line = g_fontengine->getTextHeight(spec) + 24;
-	const auto question = utf8_to_wide("Let " + permission->who + " use " + permission->app + "?");
+	const auto question = utf8_to_wide("Let " + permission->who + " use " +
+			(permission->own ? "its own Browser" : permission->app) + "?");
 	const auto hint = L"Up / Down to choose     Super+Esc to stop";
+	const int rows = permission->own ? 6 : 5;
 	const int w = std::max({line * 11, (int)font->getDimension(question.c_str()).Width + 48,
 			(int)font->getDimension(hint).Width + 48});
-	if (sw < w + 16 || sh < line * 5 + 16) {
+	if (sw < w + 16 || sh < line * (rows * 2 - 5) + 16) {
 		answerPermission(false);
 		return;
 	}
 	const int x = (sw-w)/2, y = (sh-line*5)/2;
 	const video::SColor cream(255, 255, 245, 215), gold(255, 247, 195, 109);
 	driver->draw2DRectangle({110, 13, 20, 16}, {0,0,sw,sh});
-	panel(driver, {x-8,y-8,x+w+8,y+5*line+8}, {255, 54, 32, 23});
+	panel(driver, {x-8,y-8,x+w+8,y+rows*line+8}, {255, 54, 32, 23});
 	plank(driver, x, y, w, line);
 	font->draw(question.c_str(), {x,y,x+w,y+line}, gold, true, true);
-	font->draw(L"See and control this window for 10 minutes",
+	font->draw(permission->own ? L"Separate profile. Cleared on close." : L"All tabs and signed-in accounts in this window",
 			{x,y+line,x+w,y+2*line}, cream, true, true);
 	auto now = Clock::now();
 	if (permission->visible == Clock::time_point{}) {
@@ -957,31 +982,34 @@ void Workstation::drawPermission()
 			cursor->setPosition(sw / 2, sh / 2);
 		actionstream << "BlockyOS app permission visible" << std::endl;
 	}
-	for (int i = 0; i < 2; ++i) {
+	for (int i = 0; i < rows - 3; ++i) {
 		const int top = y+(i+2)*line;
 		core::rect<s32> box(x+22, top+2, x+w-22, top+line-2);
 		if (i == permission->allow)
 			highlight(driver, box);
 		else
 			panel(driver, box, {255, 103, 61, 37});
-		if (i)
+		if (i == 2)
+			permission->always_box = box;
+		else if (i)
 			permission->allow_box = box;
 		else
 			permission->cancel_box = box;
-		const wchar_t *allow = L"Allow (wait)";
+		const wchar_t *allow = i == 2 ? L"Always allow (wait)" : L"Allow this time (wait)";
 		if (permission->ready(now))
-			allow = permission->over_allow && !permission->entered ?
-					L"Move off Allow, then back" : L"Allow   Hold Enter or click and hold for 1s";
+			allow = permission->over_allow == i && !permission->entered ?
+					L"Move off Allow, then back" :
+					i == 2 ? L"Always allow   Hold for 1s" : L"Allow this time   Hold for 1s";
 		font->draw(i ? allow : L"Cancel", box, cream, true, true);
 	}
-	font->draw(hint, {x,y+4*line,x+w,y+5*line}, gold, true, true);
+	font->draw(hint, {x,y+(rows-1)*line,x+w,y+rows*line}, gold, true, true);
 	if (permission->holding != Clock::time_point{}) {
 		// A stalled frame can have a release queued behind it.
 		permission->held += std::min<Clock::duration>(
 				now - permission->holding, std::chrono::milliseconds(100));
 		permission->holding = now;
 		const auto held = std::chrono::duration<float>(permission->held).count();
-		const auto &box = permission->allow_box;
+		const auto &box = permission->allow == 2 ? permission->always_box : permission->allow_box;
 		const int left = box.UpperLeftCorner.X, bottom = box.LowerRightCorner.Y;
 		const int width = box.getWidth() * std::min(held, 1.0f);
 		driver->draw2DRectangle(gold, {left, bottom-5, left+width, bottom});

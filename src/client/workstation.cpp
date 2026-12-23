@@ -250,7 +250,7 @@ bool Workstation::OnEvent(const SEvent &event)
 			if (!active || !device->isWindowFocused() || isMenuActive() || code == KEY_ESC)
 				answerPermission(false);
 			else if (code == KEY_UP || code == KEY_DOWN)
-				p.allow = !p.allow;
+				p.allow = (p.allow + (code == KEY_DOWN ? 1 : p.own ? 2 : 1)) % (p.own ? 3 : 2);
 			else if (code == KEY_ENTER) {
 				if (!p.allow)
 					answerPermission(false);
@@ -264,26 +264,29 @@ bool Workstation::OnEvent(const SEvent &event)
 		} else if (event.EventType == EET_MOUSE_INPUT_EVENT && p.visible != Clock::time_point{}) {
 			const auto &mouse = event.MouseInput;
 			const v2s32 pos(mouse.X, mouse.Y);
-			const bool over = p.allow_box.isPointInside(pos);
-			p.over_allow = over;
+			const int option = p.allow_box.isPointInside(pos) ? 1 :
+					p.own && p.always_box.isPointInside(pos) ? 2 : 0;
+			const bool over = option != 0;
+			p.over_allow = option;
 			if (mouse.Event <= EMIE_XMOUSE_PRESSED_DOWN) {
 				if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
 						p.cancel_box.isPointInside(pos)) {
 					if (now - p.visible >= std::chrono::milliseconds(300))
 						answerPermission(false);
 				} else if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
-						over && p.entered && p.ready(now)) {
-					p.allow = p.mouse = true;
+						over && p.entered == option && p.ready(now)) {
+					p.allow = option;
+					p.mouse = true;
 					p.held = {};
 					p.holding = now;
 				} else if (!over || !p.ready(now) || p.entered) {
 					p.restart(now);
 				}
 			} else {
-				if (p.mouse && (!over || mouse.Event == EMIE_LMOUSE_LEFT_UP))
+				if (p.mouse && (option != p.allow || mouse.Event == EMIE_LMOUSE_LEFT_UP))
 					p.holding = {};
 				if (mouse.Event == EMIE_MOUSE_MOVED && !mouse_buttons) {
-					p.entered = over && p.ready(now) && (p.outside || p.entered);
+					p.entered = p.ready(now) && (p.outside || p.entered == option) ? option : 0;
 					p.outside = !over;
 				}
 			}
@@ -474,7 +477,8 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return agents || msg["version"] == 1;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
-	if (type == "app_prompt" || type == "app_started" || type == "app_ended")
+	if (type == "app_place" || type == "app_check" || type == "app_prompt" ||
+			 type == "app_started" || type == "app_ended")
 		return app_access && appMessage(msg);
 #endif
 	if (type == "catalog_sync" || type == "catalog_upsert") {
@@ -526,7 +530,12 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 			if (!(in >> a >> pos.X >> b >> pos.Y >> c >> pos.Z) ||
 					a != 'p' || b != ':' || c != ':' || !in.eof())
 				return false;
-			auto *app = addStation(pos, "", msg["app_key"].asString());
+			auto role = msg["app_key"].asString();
+#ifdef BLOCKYOS_AGENT_APPS
+			if (msg["private_browser"].isString())
+				role = msg["private_browser"].asString();
+#endif
+			auto *app = addStation(pos, "", role);
 			if (!app)
 				return false;
 			app->surface = id.asUInt();
@@ -725,7 +734,7 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 	for (const auto &station : stations) {
 		if (station.visible)
 			continue;
-		if (permission && permission->surface == station.surface)
+		if (permission && station.surface && permission->surface == station.surface)
 			answerPermission(false);
 		const auto grant = grants.find(station.surface);
 		if (grant != grants.end()) {
@@ -1108,8 +1117,17 @@ void Workstation::answerPermission(bool allow)
 	msg["type"] = "app_answer";
 	msg["request"] = Json::UInt64(permission->request);
 	msg["allow"] = allow;
+	msg["always"] = allow && permission->allow == 2;
+	if (allow && !permission->surface) {
+		if (auto pos = browserBlock(permission->agent)) {
+			msg["block"].append(pos->X);
+			msg["block"].append(pos->Y);
+			msg["block"].append(pos->Z);
+		}
+	}
 	msg["mouse"] = permission->mouse;
-	input->clear();
+	if (permission->visible != Clock::time_point{})
+		input->clear();
 	permission.reset();
 	sendMessage(compact(msg));
 }
@@ -1130,6 +1148,7 @@ bool Workstation::appMessage(const Json::Value &msg)
 	if (!msg["who"].isString() || !msg["app"].isString())
 		return false;
 	Permission p{request, agent, surface, msg["who"].asString(), msg["app"].asString()};
+	p.own = msg["own"].asBool();
 	Station *target = nullptr;
 	bool character = false;
 	for (auto &s : stations) {
@@ -1138,13 +1157,17 @@ bool Workstation::appMessage(const Json::Value &msg)
 		if (s.surface == surface && s.texture && s.visible)
 			target = &s;
 	}
-	if (msg["type"] == "app_prompt") {
+	if (msg["type"] == "app_prompt" || msg["type"] == "app_place" || msg["type"] == "app_check") {
 		if (permission)
 			return false;
 		const bool busy = capturesInput() || choice || pick_app || open_chest || !pending_app.empty();
 		permission = p;
-		if (!character || !target || !active || busy || isMenuActive()) {
+		if (!character || (!target && (surface || !p.own)) || !active || busy || isMenuActive()) {
 			answerPermission(false);
+			return true;
+		}
+		if (msg["type"] != "app_prompt") {
+			answerPermission(true);
 			return true;
 		}
 		menu_keys = held_keys;
