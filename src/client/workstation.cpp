@@ -17,6 +17,7 @@
 #include "util/string.h"
 #include "nodedef.h"
 #include "util/pointedthing.h"
+#include "client/content_cao.h"
 #include "log.h"
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
@@ -245,8 +246,9 @@ bool Workstation::OnEvent(const SEvent &event)
 			input->clear();
 			return true;
 		}
-		if (mouse && use)
-			right_click = Clock::now();
+		// Only a use aimed at a character may open a conversation.
+		if (use)
+			right_click = character_aimed ? Clock::now() : Clock::time_point{};
 		if (targeted && targeted->surface && super && code == KEY_W &&
 				event.KeyInput.PressedDown) {
 			promptClose(*targeted);
@@ -544,6 +546,10 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
+	auto *object = pointed.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
+			client->getEnv().getActiveObject(pointed.object_id)) : nullptr;
+	character_aimed = object && !object->isPlayer() &&
+			object->getProperties().mesh == "blockyos_character.glb";
 	const auto pos = pointed.node_undersurface;
 	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
 			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
@@ -887,6 +893,12 @@ void Workstation::agentResult(const std::string &body)
 	if (!msg["surface"].isUInt() || msg["surface"].type() == Json::realValue)
 		return;
 	const auto surface = msg["surface"].asUInt();
+	if (msg["type"] == "stop" && msg.size() == 2) {
+		for (const auto &s : stations)
+			if (s.surface == surface && agentRole(s.role))
+				sendMessage(R"({"type":"agent_stop","surface":)" + std::to_string(surface) + "}");
+		return;
+	}
 	if (msg["type"] == "talk" && msg.size() == 2) {
 		if (!active || capturesInput() || isMenuActive() || !device->isWindowFocused() ||
 				right_click == Clock::time_point{} ||
@@ -907,12 +919,12 @@ void Workstation::agentResult(const std::string &body)
 			msg["request"].asUInt64() != it->second.request ||
 			!msg["status"].isString() || !msg.isMember("data"))
 		return;
+	auto reply = msg;
 	if (!validData(it->second.action, msg["status"], msg["data"],
-			game->getNodeDefManager()))
-		return;
-	auto json = compact(msg);
-	if (json.size() <= 65536) {
-		actions.erase(it);
-		sendMessage(json);
+			game->getNodeDefManager())) {
+		reply["status"] = "invalid";
+		reply["data"] = Json::objectValue;
 	}
+	actions.erase(it);
+	sendMessage(compact(reply));
 }

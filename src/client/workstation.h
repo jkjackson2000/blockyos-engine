@@ -63,6 +63,7 @@ private:
 	};
 	Client *game;
 	bool agents = false;
+	bool character_aimed = false;
 	Clock::time_point right_click{};
 	struct PendingAction {
 		u64 request;
