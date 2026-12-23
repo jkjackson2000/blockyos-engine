@@ -3217,14 +3217,27 @@ bool Game::nodePlacement(const ItemDefinition &selected_def,
 	try {
 		LocalPlayer *player = client->getEnv().getLocalPlayer();
 
-		// Don't place node when player would be inside new node
-		// NOTE: This is to be eventually implemented by a mod as client-side Lua
-		if (!predicted_f.walkable ||
-				g_settings->getBool("enable_build_where_you_stand") ||
-				(client->checkPrivilege("noclip") && g_settings->getBool("noclip")) ||
-				(predicted_f.walkable &&
-					neighborpos != player->getStandingNodePos() + v3s16(0, 1, 0) &&
-					neighborpos != player->getStandingNodePos() + v3s16(0, 2, 0))) {
+		// The standing node can be a support or the cell at the feet mid-jump.
+		// Compare the actual boxes instead, allowing contact at a shared face.
+		bool blocked = false;
+		if (predicted_f.walkable && !g_settings->getBool("enable_build_where_you_stand") &&
+				!(client->checkPrivilege("noclip") && g_settings->getBool("noclip"))) {
+			aabb3f body = player->getCollisionbox();
+			const v3f offset = player->getPosition() - intToFloat(p, BS);
+			body.MinEdge += offset;
+			body.MaxEdge += offset;
+			std::vector<aabb3f> boxes;
+			predicted_node.getCollisionBoxes(nodedef, &boxes, predicted_node.getNeighbors(p, &map));
+			for (const auto &box : boxes) {
+				if (body.MinEdge.X < box.MaxEdge.X && body.MaxEdge.X > box.MinEdge.X &&
+						body.MinEdge.Y < box.MaxEdge.Y && body.MaxEdge.Y > box.MinEdge.Y &&
+						body.MinEdge.Z < box.MaxEdge.Z && body.MaxEdge.Z > box.MinEdge.Z) {
+					blocked = true;
+					break;
+				}
+			}
+		}
+		if (!blocked) {
 			// This triggers the required mesh update too
 			client->addNode(p, predicted_node);
 			// Report to server
