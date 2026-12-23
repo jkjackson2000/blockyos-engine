@@ -53,17 +53,11 @@ void GameUI::init()
 			rangelim(chat_font_size, 5, 72), FM_Unspecified));
 	}
 
-
-	// Infotext of nodes and objects.
-	// If in debug mode, object debug infos shown here, too.
-	// Located on the left on the screen, below chat.
-	u32 chat_font_height = m_guitext_chat->getActiveFont()->getDimension(L"Ay").Height;
-	m_guitext_info = gui::StaticText::add(guienv, L"",
-		// Size is limited; text will be truncated after 6 lines.
-		core::rect<s32>(0, 0, 400, g_fontengine->getTextHeight() * 6) +
-			v2s32(100, chat_font_height *
-			(g_settings->getU16("recent_chat_messages") + 3)),
+	// Node and object labels follow the crosshair.
+	m_guitext_info = gui::StaticText::add(guienv, L"", core::recti(),
 			false, true, guiroot);
+	m_guitext_info->setTextAlignment(gui::EGUIA_CENTER, gui::EGUIA_CENTER);
+	m_guitext_info->setVisible(false);
 
 	// Status message for in-game notifications (fly/fast mode, volume changes, etc.)
 	m_status_text = std::make_unique<StatusTextHelper>(guienv, guiroot);
@@ -155,8 +149,34 @@ void GameUI::update(const RunStats &stats, Client *client, MapDrawControl *draw_
 
 	m_guitext2->setVisible(m_flags.show_basic_debug);
 
-	setStaticText(m_guitext_info, m_infotext.c_str());
-	m_guitext_info->setVisible(m_flags.show_hud && g_menumgr.menuCount() == 0);
+	const bool show_info = !m_infotext.empty() && m_flags.show_hud &&
+			g_menumgr.menuCount() == 0 && !chat_console->isVisible();
+	m_guitext_info->setVisible(show_info);
+	if (show_info) {
+		EnrichedString label(m_infotext, video::SColor(255, 255, 248, 228));
+		label.setBackground(video::SColor(224, 25, 44, 36));
+		// Reserve the middle quarter of the view and the status line.
+		const int center = screensize.Y / 2;
+		const int bottom = std::max(center + 32, (int)screensize.Y - 176);
+		auto *font = g_fontengine->getFont();
+		auto size = font->getDimension(label.c_str());
+		if ((int)size.Height + 8 > bottom - center - center / 4) {
+			font = g_fontengine->getFont(g_fontengine->getDefaultFontSize() * 0.75f);
+			size = font->getDimension(label.c_str());
+		}
+		m_guitext_info->setOverrideFont(font);
+		const int width = std::min<int>(size.Width + 24, screensize.X / 2);
+		const int x = (screensize.X - width) / 2;
+		// Wrap before measuring the final height.
+		if (m_guitext_info->getRelativePosition().getWidth() != width)
+			m_guitext_info->setRelativePosition(core::recti(x, center, x + width, bottom));
+		setStaticText(m_guitext_info, label);
+		const int height = std::min(m_guitext_info->getTextHeight() + 8, bottom - center - 24);
+		const int y = std::min(center + center / 3, bottom - height);
+		const core::recti rect(x, y, x + width, y + height);
+		if (m_guitext_info->getRelativePosition() != rect)
+			m_guitext_info->setRelativePosition(rect);
+	}
 
 	// Update status message element
 	if (m_status_text) {
