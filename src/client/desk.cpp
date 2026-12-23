@@ -943,7 +943,7 @@ void Workstation::drawPermission()
 	}
 	const int x = (sw-w)/2, y = (sh-line*5)/2;
 	const video::SColor cream(255, 255, 245, 215), gold(255, 247, 195, 109);
-	driver->draw2DRectangle({210, 13, 20, 16}, {0,0,sw,sh});
+	driver->draw2DRectangle({110, 13, 20, 16}, {0,0,sw,sh});
 	panel(driver, {x-8,y-8,x+w+8,y+5*line+8}, {255, 54, 32, 23});
 	plank(driver, x, y, w, line);
 	font->draw(question.c_str(), {x,y,x+w,y+line}, gold, true, true);
@@ -951,7 +951,7 @@ void Workstation::drawPermission()
 			{x,y+line,x+w,y+2*line}, cream, true, true);
 	auto now = Clock::now();
 	if (permission->visible == Clock::time_point{}) {
-		permission->visible = now;
+		permission->visible = permission->arm_start = now;
 		// Cancel is centred, including on the compositor's software cursor.
 		if (auto *cursor = device->getCursorControl())
 			cursor->setPosition(sw / 2, sh / 2);
@@ -968,8 +968,10 @@ void Workstation::drawPermission()
 			permission->allow_box = box;
 		else
 			permission->cancel_box = box;
-		const auto allow = permission->ready(now) ?
-				L"Allow   Hold Enter or click and hold for 1s" : L"Allow (wait)";
+		const wchar_t *allow = L"Allow (wait)";
+		if (permission->ready(now))
+			allow = permission->over_allow && !permission->entered ?
+					L"Move off Allow, then back" : L"Allow   Hold Enter or click and hold for 1s";
 		font->draw(i ? allow : L"Cancel", box, cream, true, true);
 	}
 	font->draw(hint, {x,y+4*line,x+w,y+5*line}, gold, true, true);

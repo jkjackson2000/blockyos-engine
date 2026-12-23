@@ -265,16 +265,18 @@ bool Workstation::OnEvent(const SEvent &event)
 			const auto &mouse = event.MouseInput;
 			const v2s32 pos(mouse.X, mouse.Y);
 			const bool over = p.allow_box.isPointInside(pos);
+			p.over_allow = over;
 			if (mouse.Event <= EMIE_XMOUSE_PRESSED_DOWN) {
 				if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
 						p.cancel_box.isPointInside(pos)) {
-					answerPermission(false);
+					if (now - p.visible >= std::chrono::milliseconds(300))
+						answerPermission(false);
 				} else if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
 						over && p.entered && p.ready(now)) {
 					p.allow = p.mouse = true;
 					p.held = {};
 					p.holding = now;
-				} else {
+				} else if (!over || !p.ready(now) || p.entered) {
 					p.restart(now);
 				}
 			} else {

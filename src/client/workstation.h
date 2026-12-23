@@ -81,13 +81,13 @@ private:
 		u32 agent, surface;
 		std::string who, app;
 		bool allow = false;
-		Clock::time_point visible{}, holding{};
+		Clock::time_point visible{}, arm_start{}, holding{};
 		Clock::duration held{};
-		bool mouse = false, outside = false, entered = false;
+		bool mouse = false, over_allow = false, outside = false, entered = false;
 
 		void restart(Clock::time_point now)
 		{
-			visible = now;
+			arm_start = now;
 			holding = {};
 			allow = mouse = outside = entered = false;
 		}
@@ -95,7 +95,8 @@ private:
 
 		bool ready(Clock::time_point now) const
 		{
-			return visible != Clock::time_point{} && now - visible >= std::chrono::seconds(1);
+			return visible != Clock::time_point{} &&
+					now - arm_start >= std::chrono::milliseconds(1250);
 		}
 	};
 	u32 mouse_buttons = 0;
