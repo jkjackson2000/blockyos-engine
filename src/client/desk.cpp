@@ -952,6 +952,9 @@ void Workstation::drawPermission()
 	auto now = Clock::now();
 	if (permission->visible == Clock::time_point{}) {
 		permission->visible = now;
+		// Cancel is centred, including on the compositor's software cursor.
+		if (auto *cursor = device->getCursorControl())
+			cursor->setPosition(sw / 2, sh / 2);
 		actionstream << "BlockyOS app permission visible" << std::endl;
 	}
 	for (int i = 0; i < 2; ++i) {
@@ -971,12 +974,16 @@ void Workstation::drawPermission()
 	}
 	font->draw(hint, {x,y+4*line,x+w,y+5*line}, gold, true, true);
 	if (permission->holding != Clock::time_point{}) {
-		const auto held = std::chrono::duration<float>(now - permission->holding).count();
+		// A stalled frame can have a release queued behind it.
+		permission->held += std::min<Clock::duration>(
+				now - permission->holding, std::chrono::milliseconds(100));
+		permission->holding = now;
+		const auto held = std::chrono::duration<float>(permission->held).count();
 		const auto &box = permission->allow_box;
 		const int left = box.UpperLeftCorner.X, bottom = box.LowerRightCorner.Y;
 		const int width = box.getWidth() * std::min(held, 1.0f);
 		driver->draw2DRectangle(gold, {left, bottom-5, left+width, bottom});
-		if (now - permission->holding >= std::chrono::seconds(1))
+		if (permission->held >= std::chrono::seconds(1))
 			answerPermission(active && device->isWindowFocused() && !isMenuActive());
 	}
 }

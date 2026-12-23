@@ -235,6 +235,9 @@ bool Workstation::OnEvent(const SEvent &event)
 			return true;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
+	const auto previous_buttons = mouse_buttons;
+	if (event.EventType == EET_MOUSE_INPUT_EVENT)
+		mouse_buttons = event.MouseInput.ButtonStates;
 	if (permission) {
 		auto &p = *permission;
 		const auto now = Clock::now();
@@ -251,26 +254,36 @@ bool Workstation::OnEvent(const SEvent &event)
 			else if (code == KEY_ENTER) {
 				if (!p.allow)
 					answerPermission(false);
-				else if (p.ready(now))
+				else if (p.ready(now)) {
+					p.held = {};
 					p.holding = now;
+				}
 			} else {
-				p.allow = false;
-				p.visible = now;
+				p.restart(now);
 			}
 		} else if (event.EventType == EET_MOUSE_INPUT_EVENT && p.visible != Clock::time_point{}) {
 			const auto &mouse = event.MouseInput;
 			const v2s32 pos(mouse.X, mouse.Y);
 			const bool over = p.allow_box.isPointInside(pos);
-			if (mouse.Event == EMIE_LMOUSE_PRESSED_DOWN) {
-				p.holding = {};
-				if (p.cancel_box.isPointInside(pos))
+			if (mouse.Event <= EMIE_XMOUSE_PRESSED_DOWN) {
+				if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
+						p.cancel_box.isPointInside(pos)) {
 					answerPermission(false);
-				else if (over && p.ready(now)) {
+				} else if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
+						over && p.entered && p.ready(now)) {
 					p.allow = p.mouse = true;
+					p.held = {};
 					p.holding = now;
+				} else {
+					p.restart(now);
 				}
-			} else if (p.mouse && (!over || mouse.Event == EMIE_LMOUSE_LEFT_UP)) {
-				p.holding = {};
+			} else {
+				if (p.mouse && (!over || mouse.Event == EMIE_LMOUSE_LEFT_UP))
+					p.holding = {};
+				if (mouse.Event == EMIE_MOUSE_MOVED && !mouse_buttons) {
+					p.entered = over && p.ready(now) && (p.outside || p.entered);
+					p.outside = !over;
+				}
 			}
 		}
 		if (event.EventType == EET_KEY_INPUT_EVENT || event.EventType == EET_MOUSE_INPUT_EVENT ||
@@ -771,7 +784,7 @@ void Workstation::drawStation(const Station &station, v3s16 offset)
 	material.UseMipMaps = false;
 	material.setTexture(0, texture);
 #ifdef BLOCKYOS_AGENT_APPS
-	if (grants.count(station.surface)) {
+	if (grants.count(station.surface) || (permission && permission->surface == station.surface)) {
 		// Lay a larger, opaque gold quad just behind the window.
 		video::S3DVertex border[4];
 		for (int i = 0; i < 4; ++i) {
@@ -1085,6 +1098,7 @@ void Workstation::answerPermission(bool allow)
 	msg["type"] = "app_answer";
 	msg["request"] = Json::UInt64(permission->request);
 	msg["allow"] = allow;
+	msg["mouse"] = permission->mouse;
 	input->clear();
 	permission.reset();
 	sendMessage(compact(msg));

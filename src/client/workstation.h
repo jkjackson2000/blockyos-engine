@@ -82,7 +82,15 @@ private:
 		std::string who, app;
 		bool allow = false;
 		Clock::time_point visible{}, holding{};
-		bool mouse = false;
+		Clock::duration held{};
+		bool mouse = false, outside = false, entered = false;
+
+		void restart(Clock::time_point now)
+		{
+			visible = now;
+			holding = {};
+			allow = mouse = outside = entered = false;
+		}
 		core::rect<s32> cancel_box{}, allow_box{};
 
 		bool ready(Clock::time_point now) const
@@ -90,6 +98,7 @@ private:
 			return visible != Clock::time_point{} && now - visible >= std::chrono::seconds(1);
 		}
 	};
+	u32 mouse_buttons = 0;
 	bool app_access = false, app_active = false;
 	std::optional<Permission> permission;
 	std::map<u32, Permission> grants;
