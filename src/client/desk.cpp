@@ -934,7 +934,9 @@ void Workstation::drawPermission()
 	auto *font = g_fontengine->getFont(spec);
 	const int line = g_fontengine->getTextHeight(spec) + 24;
 	const auto question = utf8_to_wide("Let " + permission->who + " use " + permission->app + "?");
-	const int w = std::max(line * 11, (int)font->getDimension(question.c_str()).Width + 48);
+	const auto hint = L"Up / Down to choose     Super+Esc to stop";
+	const int w = std::max({line * 11, (int)font->getDimension(question.c_str()).Width + 48,
+			(int)font->getDimension(hint).Width + 48});
 	if (sw < w + 16 || sh < line * 5 + 16) {
 		answerPermission(false);
 		return;
@@ -959,11 +961,24 @@ void Workstation::drawPermission()
 			highlight(driver, box);
 		else
 			panel(driver, box, {255, 103, 61, 37});
-		const bool wait = i && now - permission->visible < std::chrono::seconds(1);
-		font->draw(i ? (wait ? L"Allow (wait)" : L"Allow") : L"Cancel", box, cream, true, true);
+		if (i)
+			permission->allow_box = box;
+		else
+			permission->cancel_box = box;
+		const auto allow = permission->ready(now) ?
+				L"Allow   Hold Enter or click and hold for 1s" : L"Allow (wait)";
+		font->draw(i ? allow : L"Cancel", box, cream, true, true);
 	}
-	font->draw(L"Up / Down, then Enter     Super+Esc stops access",
-			{x,y+4*line,x+w,y+5*line}, gold, true, true);
+	font->draw(hint, {x,y+4*line,x+w,y+5*line}, gold, true, true);
+	if (permission->holding != Clock::time_point{}) {
+		const auto held = std::chrono::duration<float>(now - permission->holding).count();
+		const auto &box = permission->allow_box;
+		const int left = box.UpperLeftCorner.X, bottom = box.LowerRightCorner.Y;
+		const int width = box.getWidth() * std::min(held, 1.0f);
+		driver->draw2DRectangle(gold, {left, bottom-5, left+width, bottom});
+		if (now - permission->holding >= std::chrono::seconds(1))
+			answerPermission(active && device->isWindowFocused() && !isMenuActive());
+	}
 }
 
 void Workstation::drawAccess()

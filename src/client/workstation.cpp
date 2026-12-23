@@ -220,6 +220,10 @@ bool Workstation::OnEvent(const SEvent &event)
 			menu_keys.erase(key);
 		}
 #ifdef BLOCKYOS_AGENT_APPS
+		// Menu keys suppress repeats, but a release must still end a hold.
+		if (permission && !permission->mouse && !event.KeyInput.PressedDown &&
+				evdev(key) == KEY_ENTER)
+			permission->holding = {};
 		if (app_access && event.KeyInput.PressedDown && evdev(key) == KEY_ESC &&
 				(held_keys.count(227) || held_keys.count(231))) {
 			sendMessage(R"({"type":"app_stop","agent":null})");
@@ -232,16 +236,42 @@ bool Workstation::OnEvent(const SEvent &event)
 	}
 #ifdef BLOCKYOS_AGENT_APPS
 	if (permission) {
+		auto &p = *permission;
+		const auto now = Clock::now();
 		if (event.EventType == EET_KEY_INPUT_EVENT && event.KeyInput.PressedDown) {
 			const auto key = event.KeyInput.SystemKeyCode;
 			menu_keys.insert(key);
 			const int code = evdev(key);
+			p.holding = {};
+			p.mouse = false;
 			if (!active || !device->isWindowFocused() || isMenuActive() || code == KEY_ESC)
 				answerPermission(false);
-			else if (code == KEY_TAB || code == KEY_UP || code == KEY_DOWN)
-				permission->allow = !permission->allow;
-			else if (code == KEY_ENTER || code == KEY_SPACE)
-				answerPermission(permission->allow);
+			else if (code == KEY_UP || code == KEY_DOWN)
+				p.allow = !p.allow;
+			else if (code == KEY_ENTER) {
+				if (!p.allow)
+					answerPermission(false);
+				else if (p.ready(now))
+					p.holding = now;
+			} else {
+				p.allow = false;
+				p.visible = now;
+			}
+		} else if (event.EventType == EET_MOUSE_INPUT_EVENT && p.visible != Clock::time_point{}) {
+			const auto &mouse = event.MouseInput;
+			const v2s32 pos(mouse.X, mouse.Y);
+			const bool over = p.allow_box.isPointInside(pos);
+			if (mouse.Event == EMIE_LMOUSE_PRESSED_DOWN) {
+				p.holding = {};
+				if (p.cancel_box.isPointInside(pos))
+					answerPermission(false);
+				else if (over && p.ready(now)) {
+					p.allow = p.mouse = true;
+					p.holding = now;
+				}
+			} else if (p.mouse && (!over || mouse.Event == EMIE_LMOUSE_LEFT_UP)) {
+				p.holding = {};
+			}
 		}
 		if (event.EventType == EET_KEY_INPUT_EVENT || event.EventType == EET_MOUSE_INPUT_EVENT ||
 				event.EventType == EET_STRING_INPUT_EVENT)
@@ -1051,9 +1081,6 @@ void Workstation::agentResult(const std::string &body)
 #ifdef BLOCKYOS_AGENT_APPS
 void Workstation::answerPermission(bool allow)
 {
-	if (allow && (permission->visible == Clock::time_point{} ||
-			Clock::now() - permission->visible < std::chrono::seconds(1)))
-		return;
 	Json::Value msg;
 	msg["type"] = "app_answer";
 	msg["request"] = Json::UInt64(permission->request);

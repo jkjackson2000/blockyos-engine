@@ -39,6 +39,9 @@ public:
 #endif
 		return closing || palette || mode != Mode::Walking;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	bool askingPermission() const { return permission.has_value(); }
+#endif
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void usedObject(const GenericCAO *object);
 	// True if a local dig must not go ahead. Asks to close a running app.
@@ -78,7 +81,14 @@ private:
 		u32 agent, surface;
 		std::string who, app;
 		bool allow = false;
-		Clock::time_point visible{};
+		Clock::time_point visible{}, holding{};
+		bool mouse = false;
+		core::rect<s32> cancel_box{}, allow_box{};
+
+		bool ready(Clock::time_point now) const
+		{
+			return visible != Clock::time_point{} && now - visible >= std::chrono::seconds(1);
+		}
 	};
 	bool app_access = false, app_active = false;
 	std::optional<Permission> permission;
