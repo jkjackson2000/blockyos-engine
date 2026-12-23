@@ -247,7 +247,7 @@ bool Workstation::OnEvent(const SEvent &event)
 			return true;
 		}
 		// Enter also talks to a character, as it opens an app.
-		if (character_aimed && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
+		if (talk_target && keyboard && code == KEY_ENTER && event.KeyInput.PressedDown) {
 			use_character = true;
 			return true;
 		}
@@ -561,37 +561,45 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 {
 	auto &map = client->getEnv().getClientMap();
 	targeted = nullptr;
-	auto *object = pointed.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
-			client->getEnv().getActiveObject(pointed.object_id)) : nullptr;
-	character_aimed = isCharacter(object);
-	if (use_character && character_aimed && ready && active && !isMenuActive()) {
-		usedObject(object);
-		client->interact(INTERACT_PLACE, pointed);
+	const auto object_at = [&] (const PointedThing &p) {
+		return p.type == POINTEDTHING_OBJECT ? dynamic_cast<GenericCAO *>(
+				client->getEnv().getActiveObject(p.object_id)) : nullptr;
+	};
+	// Talk to the character that was aimed at, even if the view has moved since.
+	if (use_character && talk_target && ready && active && !isMenuActive()) {
+		if (auto *object = object_at(*talk_target); isCharacter(object)) {
+			usedObject(object);
+			client->interact(INTERACT_PLACE, *talk_target);
+		}
 	}
 	use_character = false;
+	talk_target = isCharacter(object_at(pointed)) ?
+			std::optional<PointedThing>(pointed) : std::nullopt;
 	const auto pos = pointed.node_undersurface;
-	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
-			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
+	const auto *def = map.getNodeDefManager();
+	const auto name_at = [&] (v3s16 p) -> const std::string & {
+		return def->get(map.getNode(p)).name;
+	};
+	const bool on_node = pointed.type == POINTEDTHING_NODE;
+	const bool menus = ready && active && !isMenuActive();
+	// A press opens the block it was made on, even if the view has moved since.
 	// A node can supply the inventory location only. Files require a second,
 	// local action inside the client-created menu.
-	if (open_chest && on_chest && chest == pos && ready && active && !isMenuActive())
-		showChest(client, pos);
+	if (open_chest && chest && name_at(*chest) == "blockyos:chest" && menus)
+		showChest(client, *chest);
 	open_chest = false;
-	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
-	const auto *def = map.getNodeDefManager();
-	const auto &node = def->get(map.getNode(pos)).name;
-	if (pick_app && screen == pos && pointed.type == POINTEDTHING_NODE &&
-			isScreen(node) && ready && active && !isMenuActive())
-		showApps(client, pos, node);
-	pick_app = false;
-	screen = pointed.type == POINTEDTHING_NODE && isScreen(node) ?
+	chest = on_node && name_at(pos) == "blockyos:chest" ?
 			std::optional<v3s16>(pos) : std::nullopt;
+	if (pick_app && screen && isScreen(name_at(*screen)) && menus)
+		showApps(client, *screen, name_at(*screen));
+	pick_app = false;
+	screen = on_node && isScreen(name_at(pos)) ? std::optional<v3s16>(pos) : std::nullopt;
 	if (choice && !choice->app.empty() && isMenuActive()) {
 		// Picked from the list. Close the form, then launch on the next frame.
 		if (auto *menu = dynamic_cast<GUIFormSpecMenu *>(g_menumgr.tryGetTopMenu()))
 			menu->quitMenu();
 	} else if (choice && !choice->app.empty()) {
-		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
+		if (menus && name_at(choice->pos) == choice->node)
 			activate(*choice);
 		choice.reset();
 	}

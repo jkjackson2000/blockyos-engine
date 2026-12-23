@@ -622,10 +622,11 @@ void Game::run()
 		updateSound(dtime);
 		processPlayerInteraction(dtime, m_game_ui->m_flags.show_hud);
 #if defined(__linux__) && !defined(__ANDROID__)
-		if (workstation)
+		if (workstation) {
 			workstation->updateTarget(client, runData.pointed_old);
-		if (typing)
-			m_game_ui->clearInfoText();
+			if (workstation->capturesInput())
+				m_game_ui->clearInfoText();
+		}
 #endif
 		updateFrame(&graph, &stats, dtime, cam_view);
 		updateProfilerGraphs(&graph);
@@ -2757,14 +2758,20 @@ void Game::processPlayerInteraction(f32 dtime, bool show_hud)
 		shootline.end += intToFloat(camera_offset, BS);
 	}
 
-	PointedThing pointed = updatePointedThing(shootline,
+	const PointedThing aimed = updatePointedThing(shootline,
 			selected_def.liquids_pointable,
 			selected_def.pointabilities,
 			!runData.btn_down_for_dig,
 			camera_offset);
 
-	if (pointed != runData.pointed_old)
-		infostream << "Pointing at " << pointed.dump() << std::endl;
+	if (aimed != runData.pointed_old)
+		infostream << "Pointing at " << aimed.dump() << std::endl;
+
+	// Input arrived before this frame's camera and movement step. Only a
+	// new crosshair press uses the displayed face. Holds follow the new ray.
+	const bool press = !g_touchcontrols && m_game_focused &&
+			(wasKeyPressed(KeyType::DIG) || wasKeyPressed(KeyType::PLACE));
+	const PointedThing &pointed = press ? runData.pointed_old : aimed;
 
 	if (g_touchcontrols) {
 		auto mode = selected_def.touch_interaction.getMode(selected_def, pointed.type);
@@ -2783,35 +2790,19 @@ void Game::processPlayerInteraction(f32 dtime, bool show_hud)
 	if (runData.digging_blocked && !isKeyDown(KeyType::DIG))
 		runData.digging_blocked = false;
 
-	/*
-		Stop digging when
-		- releasing dig button
-		- pointing away from node
-	*/
+	// A tap can begin and end between two frames. A new press also
+	// ends any previous dig, even if the release was in the last frame.
+	const bool released = !isKeyDown(KeyType::DIG) || wasKeyReleased(KeyType::DIG) ||
+			wasKeyPressed(KeyType::DIG);
 	if (runData.digging) {
-		if (wasKeyReleased(KeyType::DIG)) {
-			infostream << "Dig button released (stopped digging)" << std::endl;
-			runData.digging = false;
-		} else if (pointed != runData.pointed_old) {
-			if (pointed.type == POINTEDTHING_NODE
-					&& runData.pointed_old.type == POINTEDTHING_NODE
-					&& pointed.node_undersurface
-							== runData.pointed_old.node_undersurface) {
-				// Still pointing to the same node, but a different face.
-				// Don't reset.
-			} else {
-				infostream << "Pointing away from node (stopped digging)" << std::endl;
-				runData.digging = false;
-				hud->updateSelectionMesh(camera_offset);
-			}
-		}
-
-		if (!runData.digging) {
-			client->interact(INTERACT_STOP_DIGGING, runData.pointed_old);
+		if (released || pointed.type != POINTEDTHING_NODE ||
+				pointed.node_undersurface != runData.digging->node_undersurface) {
+			client->interact(INTERACT_STOP_DIGGING, *runData.digging);
+			runData.digging.reset();
 			client->setCrack(-1, v3s16(0, 0, 0));
 			runData.dig_time = 0.0;
 		}
-	} else if (runData.dig_instantly && wasKeyReleased(KeyType::DIG)) {
+	} else if (runData.dig_instantly && released) {
 		// Remove e.g. torches faster when clicking instead of holding dig button
 		runData.nodig_delay_timer = 0;
 		runData.dig_instantly = false;
@@ -2832,17 +2823,15 @@ void Game::processPlayerInteraction(f32 dtime, bool show_hud)
 	else
 		runData.repeat_place_timer = 0;
 
-	if (selected_def.usable && isKeyDown(KeyType::DIG)) {
+	const bool dig = isKeyDown(KeyType::DIG) || (press && wasKeyPressed(KeyType::DIG));
+	if (selected_def.usable && dig) {
 		if (wasKeyPressed(KeyType::DIG) && (!client->modsLoaded() ||
 				!client->getScript()->on_item_use(selected_item, pointed)))
 			client->interact(INTERACT_USE, pointed);
 	} else if (pointed.type == POINTEDTHING_NODE) {
-		handlePointingAtNode(pointed, selected_item, hand_item, dtime);
+		handlePointingAtNode(pointed, selected_item, hand_item, dtime, dig);
 	} else if (pointed.type == POINTEDTHING_OBJECT) {
-		v3f player_position  = player->getPosition();
-		bool basic_debug_allowed = client->checkPrivilege("debug") || (player->hud_flags & HUD_FLAG_BASIC_DEBUG);
-		handlePointingAtObject(pointed, tool_item, hand_item, player_position,
-				m_game_ui->m_flags.show_basic_debug && basic_debug_allowed);
+		handlePointingAtObject(pointed, tool_item, hand_item, player->getPosition());
 	} else if (isKeyDown(KeyType::DIG)) {
 		// When button is held down in air, show continuous animation
 		runData.punching = true;
@@ -2853,7 +2842,16 @@ void Game::processPlayerInteraction(f32 dtime, bool show_hud)
 		handlePointingAtNothing(selected_item);
 	}
 
-	runData.pointed_old = pointed;
+	// The HUD and workstation always track the frame being drawn.
+	runData.pointed_old = aimed;
+	if (aimed.type == POINTEDTHING_NODE) {
+		auto &map = client->getEnv().getClientMap();
+		const auto pos = aimed.node_undersurface;
+		if (auto *meta = map.getNodeMetadata(pos))
+			m_game_ui->setInfoText(unescape_translate(utf8_to_wide(meta->getString("infotext"))));
+		else if (nodedef_manager->get(map.getNode(pos)).name == "unknown")
+			m_game_ui->setInfoText(L"Unknown node");
+	}
 
 	if (runData.punching || wasKeyPressed(KeyType::DIG))
 		camera->setDigging(0); // dig animation
@@ -2883,7 +2881,6 @@ PointedThing Game::updatePointedThing(
 	ClientMap &map = env.getClientMap();
 	const NodeDefManager *nodedef = map.getNodeDefManager();
 
-	runData.selected_object = NULL;
 	hud->pointing_at_object = false;
 
 	RaycastState s(shootline, look_for_object, liquids_pointable, pointabilities);
@@ -2892,14 +2889,22 @@ PointedThing Game::updatePointedThing(
 	if (result.type == POINTEDTHING_OBJECT) {
 		hud->pointing_at_object = true;
 
-		runData.selected_object = client->getEnv().getActiveObject(result.object_id);
+		auto *object = env.getActiveObject(result.object_id);
+		auto info = unescape_translate(utf8_to_wide(object->infoText()));
+		if (m_game_ui->m_flags.show_basic_debug && (client->checkPrivilege("debug") ||
+				(env.getLocalPlayer()->hud_flags & HUD_FLAG_BASIC_DEBUG))) {
+			if (!info.empty())
+				info += L"\n";
+			info += utf8_to_wide(object->debugInfoText());
+		}
+		m_game_ui->setInfoText(info);
 		aabb3f selection_box{{0.0f, 0.0f, 0.0f}};
-		if (show_entity_selectionbox && runData.selected_object->doShowSelectionBox() &&
-				runData.selected_object->getSelectionBox(&selection_box)) {
-			v3f pos = runData.selected_object->getPosition();
+		if (show_entity_selectionbox && object->doShowSelectionBox() &&
+				object->getSelectionBox(&selection_box)) {
+			v3f pos = object->getPosition();
 			selectionboxes->push_back(selection_box);
 			hud->setSelectionPos(pos, camera_offset);
-			GenericCAO* gcao = dynamic_cast<GenericCAO*>(runData.selected_object);
+			GenericCAO* gcao = dynamic_cast<GenericCAO*>(object);
 			if (gcao != nullptr && gcao->getProperties().rotate_selectionbox)
 				hud->setSelectionRotationRadians(gcao->getSceneNode()
 						->getAbsoluteTransformation().getRotationRadians());
@@ -2974,35 +2979,15 @@ void Game::handlePointingAtNothing(const ItemStack &playerItem)
 
 
 void Game::handlePointingAtNode(const PointedThing &pointed,
-	const ItemStack &selected_item, const ItemStack &hand_item, f32 dtime)
+	const ItemStack &selected_item, const ItemStack &hand_item, f32 dtime, bool dig)
 {
 	v3s16 nodepos = pointed.node_undersurface;
 	v3s16 neighborpos = pointed.node_abovesurface;
 
-	/*
-		Check information text of node
-	*/
-
-	ClientMap &map = client->getEnv().getClientMap();
-
-	if (runData.nodig_delay_timer <= 0.0 && isKeyDown(KeyType::DIG)
+	if (runData.nodig_delay_timer <= 0.0 && dig
 			&& !runData.digging_blocked
 			&& client->checkPrivilege("interact")) {
 		handleDigging(pointed, nodepos, selected_item, hand_item, dtime);
-	}
-
-	// This should be done after digging handling
-	NodeMetadata *meta = map.getNodeMetadata(nodepos);
-
-	if (meta) {
-		m_game_ui->setInfoText(unescape_translate(utf8_to_wide(
-			meta->getString("infotext"))));
-	} else {
-		MapNode n = map.getNode(nodepos);
-
-		if (nodedef_manager->get(n).name == "unknown") {
-			m_game_ui->setInfoText(L"Unknown node");
-		}
 	}
 
 	if ((wasKeyPressed(KeyType::PLACE) ||
@@ -3021,6 +3006,7 @@ void Game::handlePointingAtNode(const PointedThing &pointed,
 		// And also set the sound and send the interact
 		// But first check for meta formspec and rightclickable
 		auto &def = selected_item.getDefinition(itemdef_manager);
+		auto *meta = client->getEnv().getClientMap().getNodeMetadata(nodepos);
 		bool placed = nodePlacement(def, selected_item, nodepos, neighborpos,
 			pointed, meta);
 
@@ -3250,21 +3236,13 @@ bool Game::nodePlacement(const ItemDefinition &selected_def,
 }
 
 void Game::handlePointingAtObject(const PointedThing &pointed, const ItemStack &tool_item,
-		const ItemStack &hand_item, const v3f &player_position, bool show_debug)
+		const ItemStack &hand_item, const v3f &player_position)
 {
-	std::wstring infotext = unescape_translate(
-		utf8_to_wide(runData.selected_object->infoText()));
+	auto *object = client->getEnv().getActiveObject(pointed.object_id);
+	if (!object)
+		return;
 
-	if (show_debug) {
-		if (!infotext.empty()) {
-			infotext += L"\n";
-		}
-		infotext += utf8_to_wide(runData.selected_object->debugInfoText());
-	}
-
-	m_game_ui->setInfoText(infotext);
-
-	if (isKeyDown(KeyType::DIG)) {
+	if (isKeyDown(KeyType::DIG) || wasKeyPressed(KeyType::DIG)) {
 		bool do_punch = false;
 		bool do_punch_damage = false;
 
@@ -3285,10 +3263,10 @@ void Game::handlePointingAtObject(const PointedThing &pointed, const ItemStack &
 
 		if (do_punch_damage) {
 			// Report direct punch
-			v3f objpos = runData.selected_object->getPosition();
+			v3f objpos = object->getPosition();
 			v3f dir = (objpos - player_position).normalize();
 
-			bool disable_send = runData.selected_object->directReportPunch(
+			bool disable_send = object->directReportPunch(
 					dir, &tool_item, &hand_item, runData.time_from_last_punch);
 			runData.time_from_last_punch = 0;
 
@@ -3299,7 +3277,7 @@ void Game::handlePointingAtObject(const PointedThing &pointed, const ItemStack &
 		infostream << "Pressed place button while pointing at object" << std::endl;
 #if defined(__linux__) && !defined(__ANDROID__)
 		if (m_workstation)
-			m_workstation->usedObject(dynamic_cast<GenericCAO *>(runData.selected_object));
+			m_workstation->usedObject(dynamic_cast<GenericCAO *>(object));
 #endif
 		client->interact(INTERACT_PLACE, pointed);  // place
 	}
@@ -3319,7 +3297,7 @@ void Game::handleDigging(const PointedThing &pointed, const v3s16 &nodepos,
 		if (runData.digging)
 			client->interact(INTERACT_STOP_DIGGING, pointed);
 		client->setCrack(-1, v3s16(0, 0, 0));
-		runData.digging = false;
+		runData.digging.reset();
 		runData.dig_time = 0;
 		runData.digging_blocked = true; // until the button is released
 		return;
@@ -3358,7 +3336,7 @@ void Game::handleDigging(const PointedThing &pointed, const v3s16 &nodepos,
 			return;
 
 		client->interact(INTERACT_START_DIGGING, pointed);
-		runData.digging = true;
+		runData.digging = pointed;
 		runData.btn_down_for_dig = true;
 	}
 
@@ -3395,7 +3373,7 @@ void Game::handleDigging(const PointedThing &pointed, const v3s16 &nodepos,
 		client->setCrack(-1, v3s16(0, 0, 0));
 
 		runData.dig_time = 0;
-		runData.digging = false;
+		runData.digging.reset();
 		// we successfully dug, now block it from repeating if we want to be safe
 		if (g_settings->getBool("safe_dig_and_place"))
 			runData.digging_blocked = true;

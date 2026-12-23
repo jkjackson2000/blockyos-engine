@@ -549,9 +549,10 @@ CollisionMoveResult collisionMoveSimple(Environment *env, IGameDef *gamedef,
 			//   For `step_up == false`: Position is corrected by `collide_with`
 			//   For `step_up == true`:  Position is set by the step-up handler below.
 		} else if (nearest_dtime > 0) {
-			// updated average speed for the sub-interval up to nearest_dtime
-			aspeed_f = *speed_f + accel_f * 0.5f * nearest_dtime;
-			*pos_f += aspeed_f * nearest_dtime;
+			// Keep the sweep direction for collide_with. During a long step
+			// an item can rise first but hit the floor on its way down.
+			const v3f move_speed = *speed_f + accel_f * 0.5f * nearest_dtime;
+			*pos_f += move_speed * nearest_dtime;
 			// Speed at (approximated) collision:
 			*speed_f += accel_f * nearest_dtime;
 			// Limit speed for avoiding hangs
