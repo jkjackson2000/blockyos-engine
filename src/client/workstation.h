@@ -10,6 +10,7 @@
 #include <optional>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -77,8 +78,8 @@ private:
 	std::map<std::string, std::string> catalog;
 	std::optional<v3s16> screen;
 	bool pick_app = false;
-	// The held key that opened a menu. It must not also choose from it.
-	std::optional<u32> menu_key;
+	// Keys held when a menu opened. Letting go must not choose from it.
+	std::set<u32> held_keys, menu_keys;
 	// A free block the player is digging, or has just dug.
 	std::optional<v3s16> dug;
 	std::chrono::steady_clock::time_point dug_until{};
