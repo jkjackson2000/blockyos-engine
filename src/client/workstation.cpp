@@ -570,28 +570,30 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 	}
 	use_character = false;
 	const auto pos = pointed.node_undersurface;
-	const bool on_chest = pointed.type == POINTEDTHING_NODE &&
-			map.getNodeDefManager()->get(map.getNode(pos)).name == "blockyos:chest";
+	const auto *def = map.getNodeDefManager();
+	const auto name_at = [&] (v3s16 p) -> const std::string & {
+		return def->get(map.getNode(p)).name;
+	};
+	const bool on_node = pointed.type == POINTEDTHING_NODE;
+	const bool menus = ready && active && !isMenuActive();
+	// A press opens the block it was made on, even if the view has moved since.
 	// A node can supply the inventory location only. Files require a second,
 	// local action inside the client-created menu.
-	if (open_chest && on_chest && chest == pos && ready && active && !isMenuActive())
-		showChest(client, pos);
+	if (open_chest && chest && name_at(*chest) == "blockyos:chest" && menus)
+		showChest(client, *chest);
 	open_chest = false;
-	chest = on_chest ? std::optional<v3s16>(pos) : std::nullopt;
-	const auto *def = map.getNodeDefManager();
-	const auto &node = def->get(map.getNode(pos)).name;
-	if (pick_app && screen == pos && pointed.type == POINTEDTHING_NODE &&
-			isScreen(node) && ready && active && !isMenuActive())
-		showApps(client, pos, node);
-	pick_app = false;
-	screen = pointed.type == POINTEDTHING_NODE && isScreen(node) ?
+	chest = on_node && name_at(pos) == "blockyos:chest" ?
 			std::optional<v3s16>(pos) : std::nullopt;
+	if (pick_app && screen && isScreen(name_at(*screen)) && menus)
+		showApps(client, *screen, name_at(*screen));
+	pick_app = false;
+	screen = on_node && isScreen(name_at(pos)) ? std::optional<v3s16>(pos) : std::nullopt;
 	if (choice && !choice->app.empty() && isMenuActive()) {
 		// Picked from the list. Close the form, then launch on the next frame.
 		if (auto *menu = dynamic_cast<GUIFormSpecMenu *>(g_menumgr.tryGetTopMenu()))
 			menu->quitMenu();
 	} else if (choice && !choice->app.empty()) {
-		if (ready && active && screen == choice->pos && node == choice->node && !isMenuActive())
+		if (menus && name_at(choice->pos) == choice->node)
 			activate(*choice);
 		choice.reset();
 	}
