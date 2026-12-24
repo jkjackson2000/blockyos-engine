@@ -134,7 +134,8 @@ void Workstation::disconnect()
 		station.opening = opening;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
-	app_access = app_active = false;
+	app_access = app_active = app_busy = false;
+	waiting.clear();
 	permission.reset();
 	grants.clear();
 #endif
@@ -348,6 +349,10 @@ bool Workstation::OnEvent(const SEvent &event)
 	const bool down = event.KeyInput.PressedDown;
 	if (code == KEY_ESC) {
 		if (down) {
+#ifdef BLOCKYOS_AGENT_APPS
+			if (app_access)
+				menu_keys.insert(event.KeyInput.SystemKeyCode);
+#endif
 			launcher_start = false;
 			leave();
 		}
@@ -387,12 +392,15 @@ void Workstation::step(bool enabled)
 			return;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
-	if (app_access && app_active != active) {
+	const bool busy = busyForPermission();
+	if (app_access && (app_active != active || app_busy != busy)) {
 		app_active = active;
+		app_busy = busy;
 		if (!active)
 			permission.reset();
-		sendMessage(active ? R"({"type":"app_session","active":true})" :
-				R"({"type":"app_session","active":false})");
+		sendMessage(!active ? R"({"type":"app_session","active":false})" :
+				busy ? R"({"type":"app_session","active":true,"busy":true})" :
+				R"({"type":"app_session","active":true})");
 	}
 #endif
 	if (!active) {
@@ -478,7 +486,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return agents || msg["version"] == 1;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
-	if (type == "app_place" || type == "app_check" || type == "app_prompt" ||
+	if (type == "app_waiting" || type == "app_place" || type == "app_check" || type == "app_prompt" ||
 			 type == "app_started" || type == "app_ended")
 		return app_access && appMessage(msg);
 #endif
@@ -744,6 +752,14 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 	for (const auto &station : stations) {
 		if (station.visible)
 			continue;
+		if (station.surface) {
+			for (const auto &[request, p] : waiting) {
+				if (p.agent == station.surface || p.surface == station.surface) {
+					sendMessage(R"({"type":"app_stop","agent":)" + std::to_string(p.agent) + "}");
+					break;
+				}
+			}
+		}
 		if (permission && station.surface && permission->surface == station.surface)
 			answerPermission(false);
 		const auto grant = grants.find(station.surface);
@@ -1142,6 +1158,12 @@ void Workstation::answerPermission(bool allow)
 	sendMessage(compact(msg));
 }
 
+bool Workstation::busyForPermission() const
+{
+	return mode != Mode::Walking || closing || palette || (choice && !choice->app.empty()) ||
+			pick_app || open_chest || !pending_app.empty() || isMenuActive();
+}
+
 bool Workstation::appMessage(const Json::Value &msg)
 {
 	if (!msg["request"].isUInt64() || !msg["surface"].isUInt() || !msg["agent"].isUInt())
@@ -1149,6 +1171,7 @@ bool Workstation::appMessage(const Json::Value &msg)
 	const auto request = msg["request"].asUInt64();
 	const auto surface = msg["surface"].asUInt(), agent = msg["agent"].asUInt();
 	if (msg["type"] == "app_ended") {
+		waiting.erase(request);
 		if (permission && permission->request == request)
 			permission.reset();
 		if (grants.count(surface) && grants.at(surface).request == request)
@@ -1159,10 +1182,15 @@ bool Workstation::appMessage(const Json::Value &msg)
 		return false;
 	Permission p{request, agent, surface, msg["who"].asString(), msg["app"].asString()};
 	p.own = msg["own"].asBool();
+	if (msg["type"] == "app_waiting") {
+		waiting.emplace(request, p);
+		actionstream << "BlockyOS app request waiting" << std::endl;
+		return true;
+	}
 	Station *target = nullptr;
 	bool character = false;
 	for (auto &s : stations) {
-		if (s.surface == agent && agentRole(s.role) && s.texture)
+		if (s.surface == agent && agentRole(s.role) && s.texture && s.visible)
 			character = true;
 		if (s.surface == surface && s.texture && s.visible)
 			target = &s;
@@ -1170,9 +1198,8 @@ bool Workstation::appMessage(const Json::Value &msg)
 	if (msg["type"] == "app_prompt" || msg["type"] == "app_place" || msg["type"] == "app_check") {
 		if (permission)
 			return false;
-		const bool busy = capturesInput() || choice || pick_app || open_chest || !pending_app.empty();
 		permission = p;
-		if (!character || (!target && (surface || !p.own)) || !active || busy || isMenuActive()) {
+		if (!character || (!target && (surface || !p.own)) || !active || busyForPermission()) {
 			answerPermission(false);
 			return true;
 		}
