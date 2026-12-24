@@ -133,6 +133,11 @@ void Workstation::disconnect()
 		resetSurface(station);
 		station.opening = opening;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	app_access = app_active = false;
+	permission.reset();
+	grants.clear();
+#endif
 	ready = synced = agents = false;
 	right_click = {};
 	palette = super = launcher_start = false;
@@ -214,9 +219,84 @@ bool Workstation::OnEvent(const SEvent &event)
 			held_keys.erase(key);
 			menu_keys.erase(key);
 		}
+#ifdef BLOCKYOS_AGENT_APPS
+		// Menu keys suppress repeats, but a release must still end a hold.
+		if (permission && !permission->mouse && !event.KeyInput.PressedDown &&
+				evdev(key) == KEY_ENTER)
+			permission->holding = {};
+		if (app_access && event.KeyInput.PressedDown && evdev(key) == KEY_ESC &&
+				(held_keys.count(227) || held_keys.count(231))) {
+			sendMessage(R"({"type":"app_stop","agent":null})");
+			menu_keys.insert(key);
+			return true;
+		}
+#endif
 		if (ignored)
 			return true;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	const auto previous_buttons = mouse_buttons;
+	if (event.EventType == EET_MOUSE_INPUT_EVENT)
+		mouse_buttons = event.MouseInput.ButtonStates;
+	if (permission) {
+		auto &p = *permission;
+		const auto now = Clock::now();
+		if (event.EventType == EET_KEY_INPUT_EVENT && event.KeyInput.PressedDown) {
+			const auto key = event.KeyInput.SystemKeyCode;
+			menu_keys.insert(key);
+			const int code = evdev(key);
+			p.holding = {};
+			p.mouse = false;
+			if (!active || !device->isWindowFocused() || isMenuActive() || code == KEY_ESC)
+				answerPermission(false);
+			else if (code == KEY_UP || code == KEY_DOWN)
+				p.allow = std::clamp(p.allow + (code == KEY_DOWN ? 1 : -1), 0, p.own ? 2 : 1);
+			else if (code == KEY_ENTER) {
+				if (!p.allow)
+					answerPermission(false);
+				else if (p.ready(now)) {
+					p.held = {};
+					p.holding = now;
+				}
+			} else {
+				p.restart(now);
+			}
+		} else if (event.EventType == EET_MOUSE_INPUT_EVENT && p.visible != Clock::time_point{}) {
+			const auto &mouse = event.MouseInput;
+			const v2s32 pos(mouse.X, mouse.Y);
+			const int option = p.allow_box.isPointInside(pos) ? 1 :
+					p.own && p.always_box.isPointInside(pos) ? 2 : 0;
+			const bool over = option != 0;
+			p.over_allow = option;
+			if (mouse.Event <= EMIE_XMOUSE_PRESSED_DOWN) {
+				if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
+						p.cancel_box.isPointInside(pos)) {
+					if (now - p.visible >= std::chrono::milliseconds(300))
+						answerPermission(false);
+				} else if (!previous_buttons && mouse.Event == EMIE_LMOUSE_PRESSED_DOWN &&
+						over && p.entered == option && p.ready(now)) {
+					p.allow = option;
+					p.mouse = true;
+					p.held = {};
+					p.holding = now;
+				} else if (!over || !p.ready(now) || p.entered) {
+					p.restart(now);
+				}
+			} else {
+				if (p.mouse && (option != p.allow || mouse.Event == EMIE_LMOUSE_LEFT_UP))
+					p.holding = {};
+				if (mouse.Event == EMIE_MOUSE_MOVED && !mouse_buttons) {
+					const bool crossed = p.last_move >= 0 && p.last_move != option;
+					p.entered = p.ready(now) && (crossed || p.entered == option) ? option : 0;
+					p.last_move = option;
+				}
+			}
+		}
+		if (event.EventType == EET_KEY_INPUT_EVENT || event.EventType == EET_MOUSE_INPUT_EVENT ||
+				event.EventType == EET_STRING_INPUT_EVENT)
+			return true;
+	}
+#endif
 	if (!ready || !active || !device->isWindowFocused() || isMenuActive())
 		return previous->OnEvent(event);
 	if (mode == Mode::Walking) {
@@ -299,9 +379,22 @@ void Workstation::step(bool enabled)
 			return;
 		fd = connectLocal("bridge-0.sock");
 		deadline = Clock::now() + std::chrono::seconds(1);
+#ifdef BLOCKYOS_AGENT_APPS
+		if (fd < 0 || !sendMessage(R"({"type":"hello","version":3})"))
+#else
 		if (fd < 0 || !sendMessage(R"({"type":"hello","version":2})"))
+#endif
 			return;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	if (app_access && app_active != active) {
+		app_active = active;
+		if (!active)
+			permission.reset();
+		sendMessage(active ? R"({"type":"app_session","active":true})" :
+				R"({"type":"app_session","active":false})");
+	}
+#endif
 	if (!active) {
 		closing = nullptr;
 		super = palette = launcher_start = false;
@@ -375,11 +468,20 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	const auto &id = msg["surface"];
 	if (type == "hello") {
 		agents = msg["version"] == 2;
+#ifdef BLOCKYOS_AGENT_APPS
+		app_access = msg["version"] == 3;
+		agents |= app_access;
+#endif
 		if (agents)
 			for (const auto &s : stations)
 				character(s, true);
 		return agents || msg["version"] == 1;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	if (type == "app_place" || type == "app_check" || type == "app_prompt" ||
+			 type == "app_started" || type == "app_ended")
+		return app_access && appMessage(msg);
+#endif
 	if (type == "catalog_sync" || type == "catalog_upsert") {
 		auto store = [this](const Json::Value &entry) {
 			if (entry["app_key"].isString() && entry["name"].isString())
@@ -429,10 +531,18 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 			if (!(in >> a >> pos.X >> b >> pos.Y >> c >> pos.Z) ||
 					a != 'p' || b != ':' || c != ':' || !in.eof())
 				return false;
-			auto *app = addStation(pos, "", msg["app_key"].asString());
+			auto role = msg["app_key"].asString();
+#ifdef BLOCKYOS_AGENT_APPS
+			if (msg["private_browser"].isString())
+				role = msg["private_browser"].asString();
+#endif
+			auto *app = addStation(pos, "", role);
 			if (!app)
 				return false;
 			app->surface = id.asUInt();
+#ifdef BLOCKYOS_AGENT_APPS
+			app->private_browser = msg["private_browser"].isString();
+#endif
 			character(*app, true);
 			return true;
 		}
@@ -619,11 +729,30 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 		station.visible = station.socket ? name == station.node : isScreen(name);
 		station.lost = station.surface && !station.socket && !station.visible &&
 				name != "ignore"; // not loaded yet
+#ifdef BLOCKYOS_AGENT_APPS
+		if (station.lost && station.private_browser) {
+			sendMessage(R"({"type":"private_removed","surface":)" + std::to_string(station.surface) + "}");
+			station.private_browser = false;
+		}
+#endif
 		station.dir = block.getFaceDir(def) % 4;
 		if (station.visible && pointed.type == POINTEDTHING_NODE &&
 				pos == station.anchor && (station.socket || station.surface))
 			targeted = &station;
 	}
+#ifdef BLOCKYOS_AGENT_APPS
+	for (const auto &station : stations) {
+		if (station.visible)
+			continue;
+		if (permission && station.surface && permission->surface == station.surface)
+			answerPermission(false);
+		const auto grant = grants.find(station.surface);
+		if (grant != grants.end()) {
+			sendMessage(R"({"type":"app_stop","agent":)" + std::to_string(grant->second.agent) + "}");
+			break;
+		}
+	}
+#endif
 	if (closing && !closing->visible)
 		closing = nullptr;
 	if (selected && !selected->visible)
@@ -683,6 +812,24 @@ void Workstation::drawStation(const Station &station, v3s16 offset)
 	video::SMaterial material;
 	material.UseMipMaps = false;
 	material.setTexture(0, texture);
+#ifdef BLOCKYOS_AGENT_APPS
+	if (grants.count(station.surface) || (permission && permission->surface == station.surface)) {
+		// Lay a larger, opaque gold quad just behind the window.
+		video::S3DVertex border[4];
+		for (int i = 0; i < 4; ++i) {
+			border[i] = quad[i];
+			auto &v = border[i];
+			v.Pos.rotateXZBy(90 * station.dir, center);
+			v.Pos.X = x + (v.Pos.X - x) * 1.09f;
+			v.Pos.Y = y + (v.Pos.Y - y) * 1.09f;
+			v.Pos.Z += BS * 0.001f;
+			v.Pos.rotateXZBy(-90 * station.dir, center);
+			v.Color = {255, 255, 194, 56};
+		}
+		driver->setMaterial(video::SMaterial());
+		driver->drawVertexPrimitiveList(border, 4, indices, 2);
+	}
+#endif
 	driver->setMaterial(material);
 	driver->drawVertexPrimitiveList(quad, 4, indices, 2);
 }
@@ -740,6 +887,18 @@ std::string Workstation::pauseForm()
 
 void Workstation::drawFocused()
 {
+#ifdef BLOCKYOS_AGENT_APPS
+	if (permission) {
+		drawPermission();
+		return;
+	}
+	drawNormal();
+	drawAccess();
+}
+
+void Workstation::drawNormal()
+{
+#endif
 	if (closing) {
 		drawClose();
 		return;
@@ -960,3 +1119,89 @@ void Workstation::agentResult(const std::string &body)
 	actions.erase(it);
 	sendMessage(compact(reply));
 }
+
+#ifdef BLOCKYOS_AGENT_APPS
+void Workstation::answerPermission(bool allow)
+{
+	Json::Value msg;
+	msg["type"] = "app_answer";
+	msg["request"] = Json::UInt64(permission->request);
+	msg["allow"] = allow;
+	msg["always"] = allow && permission->allow == 2;
+	if (allow && !permission->surface) {
+		if (auto pos = browserBlock(permission->agent)) {
+			msg["block"].append(pos->X);
+			msg["block"].append(pos->Y);
+			msg["block"].append(pos->Z);
+		}
+	}
+	msg["mouse"] = permission->mouse;
+	if (permission->visible != Clock::time_point{})
+		input->clear();
+	permission.reset();
+	sendMessage(compact(msg));
+}
+
+bool Workstation::appMessage(const Json::Value &msg)
+{
+	if (!msg["request"].isUInt64() || !msg["surface"].isUInt() || !msg["agent"].isUInt())
+		return false;
+	const auto request = msg["request"].asUInt64();
+	const auto surface = msg["surface"].asUInt(), agent = msg["agent"].asUInt();
+	if (msg["type"] == "app_ended") {
+		if (permission && permission->request == request)
+			permission.reset();
+		if (grants.count(surface) && grants.at(surface).request == request)
+			grants.erase(surface);
+		return true;
+	}
+	if (!msg["who"].isString() || !msg["app"].isString())
+		return false;
+	Permission p{request, agent, surface, msg["who"].asString(), msg["app"].asString()};
+	p.own = msg["own"].asBool();
+	Station *target = nullptr;
+	bool character = false;
+	for (auto &s : stations) {
+		if (s.surface == agent && agentRole(s.role) && s.texture)
+			character = true;
+		if (s.surface == surface && s.texture && s.visible)
+			target = &s;
+	}
+	if (msg["type"] == "app_prompt" || msg["type"] == "app_place" || msg["type"] == "app_check") {
+		if (permission)
+			return false;
+		const bool busy = capturesInput() || choice || pick_app || open_chest || !pending_app.empty();
+		permission = p;
+		if (!character || (!target && (surface || !p.own)) || !active || busy || isMenuActive()) {
+			answerPermission(false);
+			return true;
+		}
+		if (!surface && p.own && !browserBlock(agent)) {
+			permission.reset();
+			sendMessage(R"({"type":"app_no_block","request":)" + std::to_string(request) + "}");
+			return true;
+		}
+		if (msg["type"] != "app_prompt") {
+			answerPermission(true);
+			return true;
+		}
+		menu_keys = held_keys;
+		super = false;
+		input->clear();
+		return true;
+	}
+	if (!character || !target || !active) {
+		sendMessage(R"({"type":"app_stop","agent":)" + std::to_string(agent) + "}");
+		return true;
+	}
+	grants.emplace(surface, p);
+	Json::Value walk;
+	walk["type"] = "stand_by";
+	walk["surface"] = agent;
+	walk["pos"].append(target->anchor.X);
+	walk["pos"].append(target->anchor.Y);
+	walk["pos"].append(target->anchor.Z);
+	game->sendInventoryFields("blockyos:agent", {{"json", compact(walk)}});
+	return true;
+}
+#endif

@@ -31,7 +31,17 @@ public:
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
-	bool capturesInput() const { return closing || palette || mode != Mode::Walking; }
+	bool capturesInput() const
+	{
+#ifdef BLOCKYOS_AGENT_APPS
+		if (permission)
+			return true;
+#endif
+		return closing || palette || mode != Mode::Walking;
+	}
+#ifdef BLOCKYOS_AGENT_APPS
+	bool askingPermission() const { return permission.has_value(); }
+#endif
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void usedObject(const GenericCAO *object);
 	// True if a local dig must not go ahead. Asks to close a running app.
@@ -58,6 +68,9 @@ private:
 		bool visible = false;
 		// The world lost this block while its app was running.
 		bool lost = false;
+#ifdef BLOCKYOS_AGENT_APPS
+		bool private_browser = false;
+#endif
 		// Launched, but its first window has not arrived.
 		std::chrono::steady_clock::time_point opening{};
 		v2s32 layout_size{};
@@ -65,6 +78,46 @@ private:
 	};
 	Client *game;
 	bool agents = false;
+#ifdef BLOCKYOS_AGENT_APPS
+	struct Permission {
+		u64 request;
+		u32 agent, surface;
+		std::string who, app;
+		bool own = false;
+		int allow = 0;
+		Clock::time_point visible{}, arm_start{}, holding{};
+		Clock::duration held{};
+		bool mouse = false;
+		int over_allow = 0, entered = 0, last_move = -1;
+
+		void restart(Clock::time_point now)
+		{
+			arm_start = now;
+			holding = {};
+			allow = 0;
+			mouse = false;
+			last_move = -1;
+			entered = 0;
+		}
+		core::rect<s32> cancel_box{}, allow_box{}, always_box{};
+
+		bool ready(Clock::time_point now) const
+		{
+			return visible != Clock::time_point{} &&
+					now - arm_start >= std::chrono::milliseconds(1250);
+		}
+	};
+	u32 mouse_buttons = 0;
+	bool app_access = false, app_active = false;
+	std::optional<Permission> permission;
+	std::map<u32, Permission> grants;
+	bool appMessage(const Json::Value &msg);
+	void answerPermission(bool allow);
+	std::optional<v3s16> browserBlock(u32 agent);
+	void drawNormal();
+	void drawPermission();
+	void drawAccess();
+#endif
 	std::optional<PointedThing> talk_target;
 	bool use_character = false;
 	Clock::time_point right_click{};

@@ -559,6 +559,12 @@ if (BUILD_CLIENT)
 	if(BLOCKYOS_RIG_STATE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		set_property(SOURCE client/workstation.cpp APPEND PROPERTY COMPILE_DEFINITIONS BLOCKYOS_RIG_STATE)
 	endif()
+	option(BLOCKYOS_AGENT_APPS "Prototype native app permission prompt (#92)" OFF)
+	if(BLOCKYOS_AGENT_APPS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		set_property(SOURCE client/workstation.cpp client/desk.cpp client/chest.cpp
+			client/game.cpp client/game_formspec.cpp client/render/plain.cpp
+			APPEND PROPERTY COMPILE_DEFINITIONS BLOCKYOS_AGENT_APPS)
+	endif()
 	add_subdirectory(client)
 	add_subdirectory(gui)
 	add_subdirectory(irrlicht_changes)

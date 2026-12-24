@@ -1976,6 +1976,16 @@ void Game::checkZoomEnabled()
 void Game::updateCameraDirection(CameraOrientation *cam, float dtime)
 {
 	auto *cur_control = device->getCursorControl();
+#ifdef BLOCKYOS_AGENT_APPS
+	if (m_workstation && m_workstation->askingPermission()) {
+		if (cur_control) {
+			cur_control->setRelativeMode(false);
+			if (!cur_control->isVisible())
+				cur_control->setVisible(true);
+		}
+		return;
+	}
+#endif
 
 	/* On Linux and Windows, enabling relative mouse mode somehow results
 	in simulated mouse events being generated from touch events, even though
