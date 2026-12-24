@@ -66,6 +66,7 @@ private:
 		video::ITexture *texture = nullptr;
 		u32 surface = 0;
 		bool visible = false;
+		bool agent_primary = false;
 		// The world lost this block while its app was running.
 		bool lost = false;
 #ifdef BLOCKYOS_AGENT_APPS
@@ -129,11 +130,13 @@ private:
 	};
 	std::map<u32, PendingAction> actions;
 	void character(const Station &station, bool spawn);
-	bool agentRequest(const Station &station, const Json::Value &msg);
+	bool agentRequest(u32 surface, const Json::Value &msg);
 	std::deque<Station> stations = {
 		{{2, 1, 3}, "blockyos:app_block_placeholder", "terminal.sock", "terminal"},
 		{{1, 1, 3}, "blockyos:agent", "agent.sock", "agent"},
 	};
+	// Valid surfaces beyond the display limit still need frame acknowledgements.
+	std::map<u32, bool> unplaced; // surface ID -> owns agent requests
 	std::map<std::string, std::string> catalog;
 	std::optional<v3s16> screen;
 	bool pick_app = false;
@@ -180,7 +183,8 @@ private:
 	Station *closing = nullptr;
 	bool resume_on_cancel = false;
 	int close_choice = 0;
-	void promptClose(Station &station);
+	bool close_block = false;
+	void promptClose(Station &station, bool block = false);
 	void closeKey(int code, bool shift);
 	void drawClose();
 	std::vector<Station *> windows();
@@ -214,5 +218,5 @@ private:
 	bool sendMessage(const std::string &json);
 	bool receive();
 	bool handle(const Json::Value &msg, const char *pixels, u32 size);
-	bool upload(Station &station, const Json::Value &msg, const char *pixels, u32 size);
+	bool upload(Station *station, const Json::Value &msg, const char *pixels, u32 size);
 };
