@@ -339,16 +339,16 @@ bool Workstation::guardDig(Client *client, v3s16 pos)
 		return false;
 	if (!synced)
 		return true; // Running apps are unknown until the session answers.
+	if (auto *front = occupant(pos); front && front->surface && front->visible) {
+		if (!closing)
+			promptClose(*front, true);
+		return true;
+	}
 	for (auto &s : stations) {
 		if (s.anchor != pos || (s.socket && s.node != name))
 			continue;
-		if (s.surface) {
-			if (!closing)
-				promptClose(s);
-			return true;
-		}
 		// The fixed desk pair stays. A window may still arrive for the others.
-		if (s.socket || s.opening > Clock::now())
+		if (s.surface || s.socket || s.opening > Clock::now())
 			return true;
 	}
 	dug = pos;
@@ -658,10 +658,16 @@ bool Workstation::shortcut(const SEvent &event, int code)
 
 Workstation::Station *Workstation::occupant(v3s16 pos)
 {
-	for (auto &station : stations)
-		if (station.anchor == pos && (station.surface || station.socket))
-			return &station;
-	return nullptr;
+	// Surface IDs increase in creation order. Slots can be reused in any order.
+	Station *front = nullptr;
+	for (auto &s : stations) {
+		if (s.anchor != pos || (!s.surface && !s.socket))
+			continue;
+		if (!front || std::make_pair(s.texture != nullptr, s.surface) >
+				std::make_pair(front->texture != nullptr, front->surface))
+			front = &s;
+	}
+	return front;
 }
 
 void Workstation::listBlocks(Client *client, const std::string &app)
@@ -745,7 +751,7 @@ void Workstation::launchShortcut(Client *client, const std::string &app)
 	}
 	if (!choose_block) {
 		for (auto &s : stations) {
-			if (s.role == app && s.visible && (s.surface || s.socket)) {
+			if (s.role == app && s.visible && occupant(s.anchor) == &s) {
 				openStation(s);
 				return;
 			}
@@ -827,7 +833,7 @@ void Workstation::drawPalette()
 			"Enter   Open      Shift+Enter   Choose block      Tab   Shortcuts      Esc   Close", gold);
 }
 
-void Workstation::promptClose(Station &station)
+void Workstation::promptClose(Station &station, bool block)
 {
 	if (!station.visible || !station.surface)
 		return;
@@ -836,6 +842,7 @@ void Workstation::promptClose(Station &station)
 	if (!ready || !station.surface)
 		return;
 	closing = &station;
+	close_block = block;
 	close_choice = 0;
 	super = false;
 	input->clear();
@@ -876,6 +883,8 @@ void Workstation::closeKey(int code, bool shift)
 		request["surface"] = surface;
 		if (editor)
 			request["save"] = save;
+		else if (close_block)
+			request["all_windows"] = true;
 		if (sendMessage(request.toStyledString()) && palette)
 			message = "Asked the app to close. It may need you to save.";
 	}
@@ -916,7 +925,7 @@ void Workstation::drawClose()
 			panel(driver, box, {255, 103, 61, 37});
 		std::string action = i == 0 ? "[C]  Cancel" :
 				i == 1 ? (editor ? "[S]  Save all and close" : "[S]  Go back and save") :
-				(editor ? "[D]  Discard all edits" : "Close app");
+				(editor ? "[D]  Discard all edits" : close_block ? "Close all windows" : "Close app");
 		label(i+2, i == close_choice ? ">  " + action + "  <" : action, cream);
 	}
 	if (editor)

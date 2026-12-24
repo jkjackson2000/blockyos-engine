@@ -111,6 +111,10 @@ void Workstation::resetSurface(Station &station)
 		closing = nullptr;
 	station.save_requested = false;
 	station.surface = 0;
+	station.agent_primary = false;
+	// Extra windows borrow the fixed display's socket and node checks.
+	if (&station != &stations[0] && &station != &stations[1])
+		station.socket = nullptr;
 	station.lost = false;
 	station.opening = {};
 	station.layout_size = v2s32(0, 0);
@@ -138,6 +142,7 @@ void Workstation::disconnect()
 	permission.reset();
 	grants.clear();
 #endif
+	unplaced.clear();
 	ready = synced = agents = false;
 	right_click = {};
 	palette = super = launcher_start = false;
@@ -519,63 +524,97 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		if (candidate.surface == id.asUInt())
 			station = &candidate;
 	}
+	const u32 surface = id.asUInt();
+	auto overflow = unplaced.find(surface);
 	if (type == "surface_created") {
-		if (station)
+		if (station || overflow != unplaced.end() ||
+				(msg.isMember("agent_secondary") && !msg["agent_secondary"].isBool()))
 			return false;
+		v3s16 pos;
+		std::string role;
+		Station *display = nullptr;
 		// Rebuild the local anchor from a compositor-held token on reconnect.
-		if (msg["instance_token"].isString() && msg["app_key"].isString()) {
-			const auto token = msg["instance_token"].asString();
-			std::istringstream in(token);
-			v3s16 pos;
+		if (msg.isMember("instance_token")) {
+			if (!msg["instance_token"].isString() || !msg["app_key"].isString())
+				return false;
+			std::istringstream in(msg["instance_token"].asString());
 			char a, b, c;
 			if (!(in >> a >> pos.X >> b >> pos.Y >> c >> pos.Z) ||
 					a != 'p' || b != ':' || c != ':' || !in.eof())
 				return false;
-			auto role = msg["app_key"].asString();
+			role = msg["app_key"].asString();
 #ifdef BLOCKYOS_AGENT_APPS
 			if (msg["private_browser"].isString())
 				role = msg["private_browser"].asString();
 #endif
-			auto *app = addStation(pos, "", role);
-			if (!app)
+		} else {
+			for (auto &candidate : stations) {
+				if (candidate.socket && msg["role"] == candidate.role) {
+					display = &candidate;
+					break;
+				}
+			}
+			if (!display)
 				return false;
-			app->surface = id.asUInt();
-#ifdef BLOCKYOS_AGENT_APPS
-			app->private_browser = msg["private_browser"].isString();
-#endif
-			character(*app, true);
+			pos = display->anchor;
+			role = display->role;
+		}
+		station = display && !display->surface ? display : addStation(pos, "", role);
+		const bool primary = (role == "agent" || role.rfind("agent:", 0) == 0) &&
+				msg["agent_secondary"] != true;
+		if (!station) {
+			unplaced.emplace(surface, primary);
 			return true;
 		}
-		// Only the compositor labels surfaces, including after a reconnect.
-		for (auto &candidate : stations) {
-			if (candidate.socket && msg["role"] == candidate.role && !candidate.surface) {
-				candidate.surface = id.asUInt();
-				character(candidate, true);
-				if (mode == Mode::Starting && selected == &candidate)
-					deadline = Clock::now() + std::chrono::seconds(8);
-				return true;
-			}
+		if (display) {
+			station->socket = display->socket;
+			station->node = display->node;
 		}
-		return false;
+		station->surface = surface;
+		station->agent_primary = primary;
+#ifdef BLOCKYOS_AGENT_APPS
+		station->private_browser = msg["private_browser"].isString();
+#endif
+		character(*station, true);
+		if (mode == Mode::Starting && selected == station)
+			deadline = Clock::now() + std::chrono::seconds(8);
+		return true;
 	}
-	if (!station)
+	if (!station && overflow == unplaced.end())
 		return false;
-	const u32 surface = station->surface;
+	if (type == "frame") {
+		const bool first = station && !station->texture;
+		if (!msg["serial"].isUInt64() || !upload(station, msg, pixels, size))
+			return false;
+		if (!sendMessage(R"({"type":"frame_ack","surface":)" + std::to_string(surface) +
+				R"(,"serial":)" + std::to_string(msg["serial"].asUInt64()) + "}"))
+			return false;
+		if (station && mode == Mode::Starting && station == selected)
+			focus();
+		// A dialog can map before the first focus reply. The newer request
+		// supersedes it, but a background block must never take focus.
+		else if (first && selected && mode != Mode::Walking && active &&
+				selected->anchor == station->anchor && selected->role == station->role &&
+				selected->socket == station->socket && surface > selected->surface &&
+				occupant(station->anchor) == station)
+			openStation(*station);
+		return true;
+	}
 	if (type == "agent_request" || type == "agent_cancel")
-		return agents && agentRequest(*station, msg);
+		return agents && (station ? station->agent_primary : overflow->second) &&
+				agentRequest(surface, msg);
+	if (!station) {
+		if (type == "surface_destroyed") {
+			unplaced.erase(overflow);
+			return true;
+		}
+		return type == "surface_size";
+	}
 	if (type == "pointer_position") {
 		if (station == selected && msg["x"].isInt() && msg["y"].isInt()) {
 			cursor_x = msg["x"].asInt();
 			cursor_y = msg["y"].asInt();
 		}
-	} else if (type == "frame") {
-		if (!msg["serial"].isUInt64() || !upload(*station, msg, pixels, size))
-			return false;
-		if (!sendMessage(R"({"type":"frame_ack","surface":)" + std::to_string(surface) +
-				R"(,"serial":)" + std::to_string(msg["serial"].asUInt64()) + "}"))
-			return false;
-		if (mode == Mode::Starting && station == selected)
-			focus();
 	} else if (type == "focus_changed") {
 		// A cancelled click on the same surface may still be in flight.
 		// Older v0 seats don't echo a request number.
@@ -598,8 +637,10 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		resetSurface(*station);
 		for (auto &block : blocks) {
 			if (block.surface == surface) {
-				block.surface = 0;
-				block.status = "Free";
+				auto *other = occupant(block.pos);
+				block.surface = other ? other->surface : 0;
+				if (!block.surface)
+					block.status = "Free";
 				message.clear();
 			}
 		}
@@ -609,7 +650,7 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	return true;
 }
 
-bool Workstation::upload(Station &station, const Json::Value &msg, const char *pixels, u32 size)
+bool Workstation::upload(Station *station, const Json::Value &msg, const char *pixels, u32 size)
 {
 	if (!msg["width"].isUInt() || !msg["height"].isUInt() || !msg["stride"].isUInt() ||
 			(msg["format"] != "argb8888" && msg["format"] != "xrgb8888"))
@@ -619,14 +660,16 @@ bool Workstation::upload(Station &station, const Json::Value &msg, const char *p
 	if (!w || !h || w > 8192 || h > 8192 || stride < w * 4 ||
 			static_cast<u64>(stride) * h != size)
 		return false;
-	auto &texture = station.texture;
+	if (!station)
+		return true;
+	auto &texture = station->texture;
 	const core::dimension2du dimensions(w, h);
 	if (!texture || texture->getSize() != dimensions) {
 		if (texture)
 			driver->removeTexture(texture);
 		const bool mipmaps = driver->getTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, false);
-		const std::string name = std::string("#blockyos/") + std::to_string(station.surface);
+		const std::string name = std::string("#blockyos/") + std::to_string(station->surface);
 		texture = driver->addTexture(dimensions, name.c_str(), video::ECF_A8R8G8B8);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, mipmaps);
 		if (!texture || texture->getSize() != dimensions ||
@@ -737,7 +780,7 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 #endif
 		station.dir = block.getFaceDir(def) % 4;
 		if (station.visible && pointed.type == POINTEDTHING_NODE &&
-				pos == station.anchor && (station.socket || station.surface))
+				pos == station.anchor && occupant(pos) == &station)
 			targeted = &station;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
@@ -788,7 +831,8 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 void Workstation::drawBlock(v3s16 offset)
 {
 	for (const auto &station : stations)
-		drawStation(station, offset);
+		if (station.texture && occupant(station.anchor) == &station)
+			drawStation(station, offset);
 }
 
 void Workstation::drawStation(const Station &station, v3s16 offset)
@@ -928,11 +972,6 @@ void Workstation::drawNormal()
 }
 
 namespace {
-bool agentRole(const std::string &role)
-{
-	return role == "agent" || role.rfind("agent:", 0) == 0;
-}
-
 std::string compact(const Json::Value &value)
 {
 	Json::StreamWriterBuilder builder;
@@ -1018,7 +1057,7 @@ bool validData(const std::string &action, const Json::Value &status,
 
 void Workstation::character(const Station &station, bool spawn)
 {
-	if (!agents || !station.surface || !agentRole(station.role))
+	if (!agents || !station.surface || !station.agent_primary)
 		return;
 	Json::Value msg;
 	msg["type"] = spawn ? "spawn" : "despawn";
@@ -1029,25 +1068,34 @@ void Workstation::character(const Station &station, bool spawn)
 	game->sendInventoryFields("blockyos:agent", {{"json", compact(msg)}});
 }
 
-bool Workstation::agentRequest(const Station &station, const Json::Value &msg)
+bool Workstation::agentRequest(u32 surface, const Json::Value &msg)
 {
-	if (!agentRole(station.role) || !msg["request"].isUInt64() ||
+	if (!msg["request"].isUInt64() ||
 			msg["request"].type() == Json::realValue || !msg["request"].asUInt64())
 		return false;
 	const u64 request = msg["request"].asUInt64();
 	if (msg["type"] == "agent_cancel") {
 		if (msg.size() != 3)
 			return false;
-		auto it = actions.find(station.surface);
+		auto it = actions.find(surface);
 		if (it == actions.end() || it->second.request != request)
 			return true;
 		actions.erase(it);
 	} else {
 		if (msg.size() != 5 || !msg["action"].isString() ||
 				!validArgs(msg["action"].asString(), msg["args"]) ||
-				actions.count(station.surface))
+				actions.count(surface))
 			return false;
-		actions[station.surface] = {request, msg["action"].asString()};
+		if (unplaced.count(surface)) {
+			Json::Value reply;
+			reply["type"] = "agent_result";
+			reply["surface"] = surface;
+			reply["request"] = request;
+			reply["status"] = "unavailable";
+			reply["data"] = Json::objectValue;
+			return sendMessage(compact(reply));
+		}
+		actions[surface] = {request, msg["action"].asString()};
 	}
 	game->sendInventoryFields("blockyos:agent", {{"json", compact(msg)}});
 	return true;
@@ -1082,7 +1130,7 @@ void Workstation::agentResult(const std::string &body)
 	const auto surface = msg["surface"].asUInt();
 	if (msg["type"] == "stop" && msg.size() == 2) {
 		for (const auto &s : stations)
-			if (s.surface == surface && agentRole(s.role))
+			if (s.surface == surface && s.agent_primary)
 				sendMessage(R"({"type":"agent_stop","surface":)" + std::to_string(surface) + "}");
 		return;
 	}
@@ -1093,7 +1141,7 @@ void Workstation::agentResult(const std::string &body)
 			return;
 		right_click = {};
 		for (auto &s : stations) {
-			if (s.surface == surface && s.texture && agentRole(s.role)) {
+			if (s.surface == surface && s.texture && s.agent_primary) {
 				openStation(s);
 				break;
 			}
@@ -1162,7 +1210,7 @@ bool Workstation::appMessage(const Json::Value &msg)
 	Station *target = nullptr;
 	bool character = false;
 	for (auto &s : stations) {
-		if (s.surface == agent && agentRole(s.role) && s.texture)
+		if (s.surface == agent && s.agent_primary && s.texture)
 			character = true;
 		if (s.surface == surface && s.texture && s.visible)
 			target = &s;
