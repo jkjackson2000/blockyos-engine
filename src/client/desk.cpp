@@ -464,6 +464,15 @@ void Workstation::drawWindows()
 	const wchar_t *hint = tiled ?
 			L"F6  Swap     F7  Next     F8  Solo     F9  Resize     F10  Close     Esc  Walk" :
 			L"F6  Swap     F7  Next     F8  Tile     F9  Resize     F10  Close     Esc  Walk";
+#ifdef BLOCKYOS_AGENT_APPS
+	std::wstring request;
+	if (!waiting.empty()) {
+		const auto &p = waiting.begin()->second;
+		request = utf8_to_wide(p.who + " wants to use " +
+				(p.own ? "its own Browser" : p.app) + ".    Esc to answer");
+		hint = request.c_str();
+	}
+#endif
 	if (selected->save_requested)
 		hint = L"Still open.  Ctrl+[  then  :w name.txt  and Enter to save";
 	const int r = std::min(sw / 2, (int)font->getDimension(hint).Width / 2 + 18);

@@ -109,9 +109,11 @@ private:
 		}
 	};
 	u32 mouse_buttons = 0;
-	bool app_access = false, app_active = false;
+	bool app_access = false, app_active = false, app_busy = false;
 	std::optional<Permission> permission;
 	std::map<u32, Permission> grants;
+	std::map<u64, Permission> waiting;
+	bool busyForPermission() const;
 	bool appMessage(const Json::Value &msg);
 	void answerPermission(bool allow);
 	std::optional<v3s16> browserBlock(u32 agent);
