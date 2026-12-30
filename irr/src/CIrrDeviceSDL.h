@@ -220,7 +220,6 @@ public:
 		virtual void setRelativeMode(bool relative) override
 		{
 #ifdef BLOCKYOS_TEST_INPUT
-			// Never take the mouse from the person running the tests.
 			Device->TestRelative = relative;
 #elif defined(_IRR_USE_SDL3_)
 			if (relative != (bool)SDL_GetWindowRelativeMouseMode(Device->Window)) {

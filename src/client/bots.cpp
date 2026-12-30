@@ -41,7 +41,6 @@ bool isList(const Json::Value &v, u32 most)
 	return true;
 }
 
-// Can a person at `eye` see `target`? Plants and glass do not hide anyone.
 bool canSee(ClientMap &map, v3f eye, v3f target)
 {
 	const auto *def = map.getNodeDefManager();
@@ -213,8 +212,6 @@ bool Bots::takePress()
 	return true;
 }
 
-// The panel ---------------------------------------------------------------
-
 core::rect<s32> Bots::layout() const
 {
 	const auto screen = session.driver->getScreenSize();
@@ -246,7 +243,6 @@ void Bots::open(u32 surface)
 	confirmed = false;
 	deadline = Clock::now() + std::chrono::seconds(8);
 	place = layout();
-	// A key that is still down belongs to the world.
 	spent.insert(held.begin(), held.end());
 	pointer.reset();
 	pointer_inside = false;
@@ -260,7 +256,6 @@ void Bots::confirm()
 {
 	confirmed = true;
 	session.device->setTextInputArea(&place);
-	// The host may open a panel while the person is in another app.
 	if (auto *cursor = session.device->getCursorControl(); cursor && session.device->isWindowFocused())
 		cursor->setPosition(place.getCenter());
 	pointer = place.getCenter();
@@ -285,7 +280,6 @@ void Bots::close(bool tell_host)
 	actionstream << "BlockyOS panel closed" << std::endl;
 }
 
-// Let go of everything the panel saw go down.
 void Bots::release()
 {
 	for (int code : std::exchange(sent_keys, {}))
@@ -330,7 +324,6 @@ void Bots::panelMouse(const SEvent::SMouseInput &mouse)
 	int code = 0;
 	switch (mouse.Event) {
 	case EMIE_MOUSE_MOVED:
-		// The host hears about leaving, and about all of a drag.
 		if (inside || pointer_inside || !sent_buttons.empty())
 			pointer = at;
 		pointer_inside = inside;
@@ -402,8 +395,6 @@ bool Bots::heldCommand() const
 	return held.count(LEFT_SUPER) || held.count(RIGHT_SUPER) ||
 			held.count(LEFT_CTRL) || held.count(RIGHT_CTRL);
 }
-
-// Input -------------------------------------------------------------------
 
 bool Bots::onEvent(const SEvent &event)
 {
@@ -482,7 +473,6 @@ bool Bots::onEvent(const SEvent &event)
 			session.input->clear();
 			return true;
 		}
-		// Enter also talks to a character.
 		session.use_character = enter && session.talk_target;
 		return enter;
 	}
@@ -512,7 +502,6 @@ void Bots::talk(const char *state)
 			R"(","surface":)" + surface + "}");
 }
 
-// The bot under the crosshair, or else the nearest one in view.
 u32 Bots::aimedAt() const
 {
 	auto &env = session.game->getEnv();
@@ -546,7 +535,7 @@ u32 Bots::aimedAt() const
 		if (boxLineCollision(box, eye, ahead * (TALK_RANGE + 5 * BS), &hit, &normal)) {
 			if (away <= aimed) {
 				aimed = away;
-				nearest = -1; // Nobody beside the crosshair counts now.
+				nearest = -1;
 				best = surface;
 			}
 			continue;
@@ -584,7 +573,6 @@ void Bots::step(bool menus_closed)
 		if (confirmed)
 			session.device->setTextInputArea(&place);
 	}
-	// Dragging the window edge would ask for a new size on every frame.
 	if (connected && asked != place.getSize() && now - place_changed > std::chrono::milliseconds(150)) {
 		asked = place.getSize();
 		for (const auto &[surface, panel] : std::map<u32, Panel>(panels))

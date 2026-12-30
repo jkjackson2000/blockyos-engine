@@ -10,7 +10,6 @@ local function send(message)
 		type(message) == "string" and message or core.write_json(message))
 end
 
--- What the real game also has to do. Only the server knows which object is which.
 local function send_characters()
 	local objects = {}
 	for id, object in pairs(core.object_refs) do

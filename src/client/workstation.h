@@ -40,7 +40,6 @@ public:
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
-	// A person needs a normal cursor for this.
 	bool wantsCursor() const;
 	bool usesBots() const { return bots != nullptr; }
 	bool capturesInput() const
@@ -222,7 +221,6 @@ private:
 	Clock::time_point deadline{};
 	std::vector<char> buffer;
 	size_t received = 0;
-	// Only used for bots, with the messages the host has not taken yet.
 	std::unique_ptr<BridgeReader> reader;
 	std::string outbox;
 

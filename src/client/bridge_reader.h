@@ -28,7 +28,6 @@ public:
 	~BridgeReader();
 
 	std::optional<Message> next();
-	// Keep the memory of a large payload for the next one.
 	void recycle(Message &&message);
 	// False once the connection has ended and every message was taken.
 	bool open();
@@ -42,7 +41,7 @@ private:
 	std::mutex mutex;
 	std::condition_variable changed;
 	std::deque<Message> queue;
-	size_t queued = 0; // bytes
+	size_t queued = 0;
 	Message spare;
 	bool ended = false, stopping = false;
 	std::thread thread;

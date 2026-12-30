@@ -103,7 +103,6 @@ class Engine:
             [args.engine, "--go", "--gameid", "blockyos", "--world", world,
              "--config", self.work / "conf", "--logfile", self.log_path, "--info"],
             env=env, stdout=sp.DEVNULL, stderr=open(self.out / f"{name}.err", "w"))
-        # No run may outlive its test, whatever goes wrong.
         self.killer = threading.Timer(args.limit, self.proc.kill)
         self.killer.start()
 
@@ -119,8 +118,6 @@ class Engine:
             self.conn.close()
         self.listener.close()
         shutil.rmtree(self.work)
-
-    # The bridge
 
     def accept(self, version=4, timeout=40):
         self.listener.settimeout(timeout)
@@ -180,8 +177,6 @@ class Engine:
         focus = self.expect("focus", surface=surface)
         self.send({"type": "focus_changed", "surface": surface, "request": focus["request"]})
         self.wait_log(f"BlockyOS panel open on surface {surface}")
-
-    # The person and the world
 
     def do(self, *lines):
         with open(self.input, "a", encoding="utf-8") as file:
@@ -289,7 +284,7 @@ def test_world(e):
 
 
 def test_voice(e):
-    # Yaw 0 looks along +z. Scout is under the crosshair but further away than Mason.
+    # Yaw 0 looks along +z.
     e.stand([0, 0, 0])
     e.world("bots", list=[{"surface": SCOUT, "pos": [0, 0, 6]}, {"surface": MASON, "pos": [2, 0, 4]}])
     # The client may still be loading the stage.
@@ -351,7 +346,6 @@ def test_keys(e):
     e.do(*[f"key {SCAN['n']} 1 0"] * 4, f"key {SCAN['n']} 0 0")
     e.expect("next")
     check(len([m for m in e.messages[start:] if m["type"] == "next"]) == 1, "N asks for the next bot once")
-    # Each of these opened something on Linux.
     e.key("tab")
     e.do(f"key {SCAN['super']} 1 0", f"key {SCAN['k']} 1 {SUPER}", f"key {SCAN['k']} 0 {SUPER}",
          f"key {SCAN['super']} 0 0")
@@ -415,7 +409,6 @@ def test_panel(e):
             raise Failure(f"panel is scaled or shifted at {x},{y}: {square}")
     check(True, f"the panel is drawn pixel for pixel at {e.width}x{e.height}, scale {e.scale}")
 
-    # Only the damaged part of this blue frame may show.
     e.frame(SCOUT, e.width, e.height, solid(e.width, e.height, (0, 0, 200)))
     e.frame(SCOUT, e.width, e.height, solid(e.width, e.height, (200, 0, 0)),
             damage={"x": 100, "y": 60, "width": 50, "height": 40})
@@ -428,7 +421,6 @@ def test_panel(e):
     _, _, at = pixels(e.shot("bad-damage"))
     check(at(left, top) == (40, 40, 40), "damage outside the frame means the whole frame")
 
-    # The same without sending the rest of the frame.
     part = {"x": 300, "y": 200, "width": 31, "height": 7}
     e.frame(SCOUT, e.width, e.height, solid(31, 7, (0, 200, 0)), damage=part)
     _, _, at = pixels(e.shot("packed"))
@@ -436,7 +428,6 @@ def test_panel(e):
     outside = [at(left + x, top + y) for x, y in ((299, 200), (331, 206), (300, 199), (330, 207))]
     check(inside == [(0, 200, 0)] * 2 and outside == [(40, 40, 40)] * 4, "a frame may carry only its damage")
 
-    # Typing
     for text in ("h", "é", "日本", "👍🏽"):
         e.do(f"text {text}")
         check(e.expect("text") == {"type": "text", "surface": SCOUT, "text": text}, f"text {text}")
@@ -462,7 +453,7 @@ def test_panel(e):
     presses = [m for m in e.messages if m["type"] == "key" and m["keycode"] == EVDEV["backspace"]]
     check([m["state"] for m in presses] == ["pressed"] * 4 + ["released"], "a held key repeats for the panel")
 
-    # Pointing. Window events are in points, and the panel is in pixels.
+    # Window events are in points, and the panel is in pixels.
     def point(x, y):
         return f"{round((left + x) / e.scale)} {round((top + y) / e.scale)}"
     e.do(f"move {point(200, 100)} 0 0")
@@ -484,7 +475,6 @@ def test_panel(e):
     e.do("wheel 0 1")
     check(e.expect("pointer_axis")["vertical"] == -40 * e.scale, "one click of a wheel scrolls 40 points up")
 
-    # Another app in front keeps the conversation but lets go of keys.
     e.down("shift")
     e.do("focus 0")
     e.expect("key", keycode=EVDEV["shift"], state="released")

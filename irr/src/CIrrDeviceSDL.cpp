@@ -922,8 +922,6 @@ static int wrap_PollEvent(SDL_Event *ev)
 }
 
 #ifdef BLOCKYOS_TEST_INPUT
-// Test builds only. Each line appended to the file named by BLOCKYOS_TEST_INPUT
-// becomes an SDL event, so a test can type and click in a background window.
 void CIrrDeviceSDL::readTestInput()
 {
 	static std::ifstream file;

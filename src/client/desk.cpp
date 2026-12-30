@@ -313,7 +313,7 @@ void Workstation::activate(const Choice &launch)
 bool Workstation::guardDig(Client *client, v3s16 pos)
 {
 	if (bots)
-		return false; // Panels have no blocks.
+		return false;
 	auto &map = client->getEnv().getClientMap();
 	const auto &name = map.getNodeDefManager()->get(map.getNode(pos)).name;
 	if (!isScreen(name) && name != stations[0].node)

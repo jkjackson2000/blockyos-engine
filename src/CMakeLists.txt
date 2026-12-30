@@ -673,7 +673,6 @@ if(BUILD_CLIENT)
 
 
 	if(BLOCKYOS_TEST_INPUT)
-		# Both kinds of build share bin/. This one must not pass for the product.
 		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME ${PROJECT_NAME}-test-input)
 	endif()
 

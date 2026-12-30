@@ -6,7 +6,6 @@
 #include <IVideoDriver.h>
 #include <string>
 
-// Player-visible names come from apps and bots. Show them on one short line.
 inline std::string caption(const std::string &name, size_t limit = 24)
 {
 	auto text = utf8_to_wide(name);

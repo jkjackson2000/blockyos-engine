@@ -632,7 +632,6 @@ void Game::run()
 
 		bool may_pause = true;
 #if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
-		// A conversation stays open while the person looks at another app.
 		may_pause = !(workstation && workstation->wantsCursor());
 #endif
 		if (m_does_lost_focus_pause_game && may_pause && !device->isWindowFocused() && !isMenuActive()) {

@@ -97,7 +97,7 @@ private:
 
 	struct Talking {
 		KeyPress key;
-		std::string surface; // JSON
+		std::string surface;
 	};
 	std::optional<Talking> talking;
 	void talk(const char *state);
@@ -105,7 +105,7 @@ private:
 	std::map<u16, u32> characters;
 	u32 aimedAt() const;
 
-	std::string world; // the latest world_state
+	std::string world;
 	std::map<u32, std::string> names;
 	bool setWorld(const Json::Value &msg);
 	std::string nameOf(u32 surface) const;

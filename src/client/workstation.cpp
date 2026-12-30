@@ -217,8 +217,6 @@ void Workstation::disconnect()
 
 bool Workstation::sendMessage(const std::string &json)
 {
-	// Fail closed on backpressure, including partial sends. Disconnecting
-	// releases the seat even if the dropped message was a key-up.
 	u32 prefix[] = {htole32(static_cast<u32>(json.size())), 0};
 	std::string bytes(reinterpret_cast<char *>(prefix), sizeof(prefix));
 	bytes += json;
@@ -229,6 +227,8 @@ bool Workstation::sendMessage(const std::string &json)
 		outbox += bytes;
 		return flush();
 	}
+	// Fail closed on backpressure, including partial sends. Disconnecting
+	// releases the seat even if the dropped message was a key-up.
 	if (send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) != (ssize_t)bytes.size()) {
 		disconnect();
 		return false;
@@ -537,7 +537,7 @@ bool Workstation::receive()
 					message->payload.get(), message->size))
 				return false;
 			if (!reader)
-				return true; // A reply could not be sent, and that disconnected.
+				return true;
 			reader->recycle(std::move(*message));
 		}
 		return true;

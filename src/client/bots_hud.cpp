@@ -31,7 +31,6 @@ video::SColor faded(video::SColor color, float alpha)
 	return color;
 }
 
-// Sizes in points, drawn in the display's own pixels.
 struct Pen {
 	video::IVideoDriver *driver;
 	float scale = RenderingEngine::getDisplayDensity();
@@ -62,7 +61,6 @@ std::wstring oneLine(const std::string &text, size_t limit)
 	return utf8_to_wide(caption(text, limit));
 }
 
-// Break text into lines. Keep the first or the last few of them.
 std::vector<std::wstring> wrap(const Pen::Font &font, const std::wstring &text, int width,
 		size_t most, bool keep_end = false)
 {
@@ -76,7 +74,6 @@ std::vector<std::wstring> wrap(const Pen::Font &font, const std::wstring &text, 
 		} else {
 			if (!line.empty())
 				lines.emplace_back();
-			// A word wider than the box continues on the next line.
 			while (font.measure(word) > width && word.size() > 1) {
 				size_t fit = word.size() - 1;
 				while (fit > 1 && font.measure(word.substr(0, fit)) > width)
@@ -105,7 +102,6 @@ std::vector<std::wstring> wrap(const Pen::Font &font, const std::wstring &text, 
 			lines.resize(most);
 			lines.back() += L"...";
 		}
-		// Make room for the dots.
 		auto &cut = keep_end ? lines.front() : lines.back();
 		while (cut.size() > 5 && font.measure(cut) > width)
 			cut.erase(keep_end ? 4 : cut.size() - 4, 1);
@@ -198,7 +194,6 @@ void Bots::drawPanel()
 	const auto found = panels.find(shown);
 	if (found != panels.end() && found->second.texture) {
 		const auto size = found->second.texture->getSize();
-		// Only a new window size makes these differ, until the host catches up.
 		driver->draw2DImage(found->second.texture, place, {0, 0, (s32)size.Width, (s32)size.Height});
 		return;
 	}
@@ -249,7 +244,6 @@ void Bots::drawNeeds()
 	const int wide = 2 * pad + cap + gap + inner;
 	const int x = (pen.width - wide) / 2, y = aboveHotbar(pen) - tall;
 	panel(session.driver, {x, y, x + wide, y + tall}, WOOD, pen.edge());
-	// The key, raised like a button.
 	const core::rect<s32> face(x + pad, y + pad, x + pad + cap, y + tall - pad);
 	session.driver->draw2DRectangle({255, 34, 19, 17}, face);
 	session.driver->draw2DRectangle({255, 202, 228, 145},
@@ -275,7 +269,6 @@ void Bots::drawVoice()
 	const int wide = std::min(pen.px(520), pen.width - pen.px(40));
 	std::vector<std::wstring> lines;
 	if (!voice.text.empty()) {
-		// Only the end of a long dictation fits.
 		auto text = utf8_to_wide(voice.text);
 		if (text.size() > 600)
 			text.erase(0, text.size() - 600);
@@ -286,7 +279,6 @@ void Bots::drawVoice()
 	const int x = (pen.width - wide) / 2, y = aboveHotbar(pen) - tall;
 	panel(session.driver, {x, y, x + wide, y + tall}, INK, pen.edge());
 
-	// A red light that breathes means the microphone is on.
 	const float now = std::chrono::duration<float>(Clock::now().time_since_epoch()).count();
 	const int dot = pen.px(12), dot_y = y + pad + (title.line - dot) / 2;
 	const float glow = listening ? 0.8f + 0.2f * std::sin(now * 4) : 1;
@@ -303,7 +295,6 @@ void Bots::drawVoice()
 	pen.write(title, label, x + pad + dot + pen.px(10), y + pad, CREAM);
 
 	if (listening) {
-		// Sample at a fixed rate, so the meter moves the same on every display.
 		constexpr auto tick = std::chrono::milliseconds(40);
 		if (Clock::now() - level_time > std::chrono::seconds(2))
 			level_time = Clock::now() - tick;
