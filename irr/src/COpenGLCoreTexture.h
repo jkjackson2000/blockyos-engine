@@ -388,6 +388,27 @@ public:
 		LockLayer = 0;
 	}
 
+	bool updateArea(const core::rect<s32> &area, const void *pixels, u32 pitch) override
+	{
+#ifdef IRR_COMPILE_GL_COMMON // legacy driver
+		constexpr bool has_row_length = true;
+#else
+		const bool has_row_length = Driver->Version.Spec != OpenGLSpec::ES;
+#endif
+		if (!has_row_length || Type != ETT_2D || KeepImage || Converter || HasMipMaps ||
+				ColorFormat != ECF_A8R8G8B8 || pitch % 4)
+			return false;
+		const COpenGLCoreTexture *prevTexture = Driver->getCacheHandler()->getTextureCache().get(0);
+		Driver->getCacheHandler()->getTextureCache().set(0, this);
+		GL.PixelStorei(GL.UNPACK_ROW_LENGTH, pitch / 4);
+		GL.TexSubImage2D(TextureType, 0, area.UpperLeftCorner.X, area.UpperLeftCorner.Y,
+				area.getWidth(), area.getHeight(), PixelFormat, PixelType, pixels);
+		GL.PixelStorei(GL.UNPACK_ROW_LENGTH, 0);
+		TEST_GL_ERROR(Driver);
+		Driver->getCacheHandler()->getTextureCache().set(0, prevTexture);
+		return true;
+	}
+
 	void regenerateMipMapLevels() override
 	{
 		if (!HasMipMaps || (Size.Width <= 1 && Size.Height <= 1))

@@ -185,6 +185,9 @@ bool ClientLauncher::run(const GameParams &game_params, const Settings &cmd_args
 	while (m_rendering_engine->run() && !*kill &&
 		!g_gamecallback->shutdown_requested) {
 		// Set the window caption
+#ifdef __APPLE__
+		m_rendering_engine->get_raw_device()->setWindowCaption(L"" PROJECT_NAME_C);
+#else
 		auto driver_name = m_rendering_engine->getVideoDriver()->getName();
 		std::string caption = std::string(PROJECT_NAME_C) +
 			" " + g_version_hash +
@@ -193,6 +196,7 @@ bool ClientLauncher::run(const GameParams &game_params, const Settings &cmd_args
 
 		m_rendering_engine->get_raw_device()->
 			setWindowCaption(utf8_to_wide(caption).c_str());
+#endif
 
 #ifdef NDEBUG
 		try {

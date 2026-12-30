@@ -103,6 +103,12 @@ if(ANDROID)
 endif()
 
 
+# BlockyOS #130. Lets a test inject input into a background window. Never in a product build.
+option(BLOCKYOS_TEST_INPUT "Read input events from a file (macOS tests only)" OFF)
+if(BLOCKYOS_TEST_INPUT)
+	add_compile_definitions(BLOCKYOS_TEST_INPUT)
+endif()
+
 if(TRUE)
 	if(BUILD_CLIENT)
 		add_subdirectory(irr EXCLUDE_FROM_ALL)

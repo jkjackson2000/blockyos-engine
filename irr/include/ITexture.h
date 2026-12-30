@@ -7,6 +7,7 @@
 #include "IReferenceCounted.h"
 #include "SColor.h"
 #include "dimension2d.h"
+#include "rect.h"
 #include "EDriverTypes.h"
 #include "path.h"
 
@@ -185,6 +186,16 @@ public:
 	The last locked mip level will be unlocked.
 	You may want to call regenerateMipMapLevels() after this when you changed any data.	*/
 	virtual void unlock() = 0;
+
+	//! Replace part of the texture without copying the rest.
+	/** \param area Must lie inside the texture.
+	\param pixels First pixel of the area, in the texture's color format.
+	\param pitch Bytes from one row of pixels to the next.
+	\return False if not supported. Use lock() and unlock() instead. */
+	virtual bool updateArea(const core::rect<s32> &area, const void *pixels, u32 pitch)
+	{
+		return false;
+	}
 
 	//! Regenerates the mip map levels of the texture. */
 	virtual void regenerateMipMapLevels() = 0;

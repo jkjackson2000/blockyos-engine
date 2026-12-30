@@ -26,6 +26,8 @@
 
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
 #include <unordered_map>
 
 #ifndef _IRR_USE_SDL3_
@@ -98,6 +100,8 @@ public:
 	//! Checks if the Irrlicht device supports touch events.
 	bool supportsTouchEvents() const override;
 
+	void setTextInputArea(const core::rect<s32> *area) override;
+
 	//! Get the position of this window on screen
 	core::position2di getWindowPosition() override;
 
@@ -139,7 +143,9 @@ public:
 		void setVisible(bool visible) override
 		{
 			IsVisible = visible;
-#ifdef _IRR_USE_SDL3_
+#ifdef BLOCKYOS_TEST_INPUT
+			fprintf(stderr, "TEST cursor %s\n", visible ? "shown" : "hidden");
+#elif defined(_IRR_USE_SDL3_)
 			if (visible)
 				SDL_ShowCursor();
 			else
@@ -176,18 +182,14 @@ public:
 		//! Sets the new position of the cursor.
 		void setPosition(s32 x, s32 y) override
 		{
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(BLOCKYOS_TEST_INPUT)
 			// On Android, this somehow results in a camera jump when enabling
 			// relative mouse mode and it isn't supported anyway.
 			SDL_WarpMouseInWindow(Device->Window,
 					static_cast<int>(x / Device->ScaleX),
 					static_cast<int>(y / Device->ScaleY));
 #endif
-#ifdef _IRR_USE_SDL3_
-			if (SDL_GetWindowRelativeMouseMode(Device->Window)) {
-#else
-			if (SDL_GetRelativeMouseMode()) {
-#endif
+			if (Device->isRelativeMouseMode()) {
 				// There won't be an event for this warp (details on libsdl-org/SDL/issues/6034)
 				Device->MouseX = x;
 				Device->MouseY = y;
@@ -217,7 +219,10 @@ public:
 
 		virtual void setRelativeMode(bool relative) override
 		{
-#ifdef _IRR_USE_SDL3_
+#ifdef BLOCKYOS_TEST_INPUT
+			// Never take the mouse from the person running the tests.
+			Device->TestRelative = relative;
+#elif defined(_IRR_USE_SDL3_)
 			if (relative != (bool)SDL_GetWindowRelativeMouseMode(Device->Window)) {
 				SDL_SetWindowRelativeMouseMode(Device->Window, relative);
 			}
@@ -348,6 +353,18 @@ private:
 #endif // SDL3: Replaced by boolean
 
 	core::rect<s32> lastElemPos;
+	std::optional<core::rect<s32>> TextArea;
+	// An input method or dead key is putting a character together.
+	bool Composing = false;
+#ifdef BLOCKYOS_TEST_INPUT
+	void readTestInput();
+	void finishTestFrame();
+	bool TestFocus = true, TestRelative = false;
+	std::string TestShot;
+	FILE *TestFrames = nullptr;
+	u64 TestFrameStart = 0;
+#endif
+	bool isRelativeMouseMode() const;
 
 	// TODO: This is only used for scancode/keycode conversion with EKEY_CODE (among other things, for Luanti
 	// to display keys to users). Drop this along with EKEY_CODE.

@@ -672,6 +672,17 @@ if(BUILD_CLIENT)
 	endif()
 
 
+	if(BLOCKYOS_TEST_INPUT)
+		# Both kinds of build share bin/. This one must not pass for the product.
+		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME ${PROJECT_NAME}-test-input)
+	endif()
+
+	if(APPLE AND RUN_IN_PLACE)
+		# Name the menu and Dock entry of a program that has no bundle.
+		target_link_options(${PROJECT_NAME} PRIVATE
+			"LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_BINARY_DIR}/Info.plist")
+	endif()
+
 	if(CMAKE_GENERATOR STREQUAL "Xcode")
 		# File with used entitlements
 		set(XCODE_CODE_SIGN_ENTITLEMENTS "${CMAKE_SOURCE_DIR}/misc/macos/entitlements/release.entitlements" CACHE FILEPATH "Path to entitlements file to be used with Xcode signing")

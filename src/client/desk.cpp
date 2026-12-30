@@ -11,6 +11,7 @@
 #include "gui/guiFormSpecMenu.h"
 #include "gui/mainmenumanager.h"
 #include "panel.h"
+#include "wood.h"
 #include "util/string.h"
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
@@ -26,28 +27,6 @@
 namespace {
 using std::string;
 using std::to_string;
-
-string caption(const string &name, size_t limit = 24)
-{
-	auto text = utf8_to_wide(name);
-	for (auto &c : text)
-		if (c < 32 || c == 127)
-			c = ' ';
-	if (text.size() > limit)
-		text = text.substr(0, limit - 3) + L"...";
-	return wide_to_utf8(text);
-}
-
-// Recessed edges and a lit upper lip match the in-world wooden inventory.
-void panel(video::IVideoDriver *driver, core::rect<s32> r, video::SColor face)
-{
-	const int l = r.UpperLeftCorner.X, t = r.UpperLeftCorner.Y;
-	const int b = r.LowerRightCorner.Y, right = r.LowerRightCorner.X;
-	driver->draw2DRectangle({255, 34, 19, 17}, r);
-	driver->draw2DRectangle({255, 232, 169, 84}, {l+2,t+2,right-2,b-2});
-	driver->draw2DRectangle({255, 100, 52, 30}, {l+5,t+5,right-2,b-2});
-	driver->draw2DRectangle(face, {l+5,t+5,right-5,b-5});
-}
 
 void plank(video::IVideoDriver *driver, int x, int y, int width, int height)
 {
@@ -333,6 +312,8 @@ void Workstation::activate(const Choice &launch)
 
 bool Workstation::guardDig(Client *client, v3s16 pos)
 {
+	if (bots)
+		return false; // Panels have no blocks.
 	auto &map = client->getEnv().getClientMap();
 	const auto &name = map.getNodeDefManager()->get(map.getNode(pos)).name;
 	if (!isScreen(name) && name != stations[0].node)

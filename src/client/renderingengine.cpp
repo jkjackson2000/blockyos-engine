@@ -414,7 +414,9 @@ std::vector<video::E_DRIVER_TYPE> RenderingEngine::getSupportedVideoDrivers()
 	// Only check these drivers. We do not support software and D3D in any capacity.
 	// ordered by preference (best first)
 	static const video::E_DRIVER_TYPE glDrivers[] = {
+#ifndef __APPLE__ // needs a compatibility profile, which macOS never had
 		video::EDT_OPENGL3,
+#endif
 		video::EDT_OPENGL,
 		video::EDT_OGLES2,
 		video::EDT_NULL,

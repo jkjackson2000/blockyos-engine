@@ -57,7 +57,10 @@ class Files {
 	int resolve(const std::string &path, bool folder) const
 	{
 #ifdef __APPLE__
-		// Every component comes from validName, so none of them is "..".
+		if (path.front() == '/' || ("/" + path + "/").find("/../") != std::string::npos) {
+			errno = EXDEV;
+			return -1;
+		}
 		return openat(home.value, path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK |
 				O_NOFOLLOW_ANY | (folder ? O_DIRECTORY : 0));
 #else

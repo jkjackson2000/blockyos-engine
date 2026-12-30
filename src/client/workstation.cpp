@@ -2,6 +2,7 @@
 // Copyright (c) 2026 BlockyOS contributors
 
 #include "workstation.h"
+#include "bots.h"
 #include "client.h"
 #include "clientmap.h"
 #include "fontengine.h"
@@ -24,6 +25,7 @@
 #include <json/json.h>
 #include "evdev_codes.h"
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -95,6 +97,14 @@ int connectLocal(const char *name)
 	return fd;
 }
 
+u32 readLE(const char *bytes)
+{
+	u32 value;
+	memcpy(&value, bytes, sizeof(value));
+	return le32toh(value);
+}
+}
+
 // CIrrDeviceSDL supplies USB HID scancodes. Preserve physical keys, including
 // both Shifts, instead of guessing modifiers from translated characters.
 int evdev(u32 scan)
@@ -119,12 +129,11 @@ int evdev(u32 scan)
 	return scan >= 4 && scan - 4 < std::size(codes) ? codes[scan - 4] : 0;
 }
 
-u32 readLE(const char *bytes)
+std::string compact(const Json::Value &value)
 {
-	u32 value;
-	memcpy(&value, bytes, sizeof(value));
-	return le32toh(value);
-}
+	Json::StreamWriterBuilder builder;
+	builder["indentation"] = "";
+	return Json::writeString(builder, value);
 }
 
 Workstation::Workstation(IrrlichtDevice *device, InputHandler *input, Client *client) :
@@ -132,6 +141,9 @@ Workstation::Workstation(IrrlichtDevice *device, InputHandler *input, Client *cl
 	driver(device->getVideoDriver()), game(client)
 {
 	device->setEventReceiver(this);
+	const char *mode = getenv("BLOCKYOS_BOTS");
+	if (mode && !strcmp(mode, "1"))
+		bots = std::make_unique<Bots>(*this);
 }
 
 Workstation::~Workstation()
@@ -183,6 +195,11 @@ void Workstation::disconnect()
 	permission.reset();
 	grants.clear();
 #endif
+	if (bots) {
+		bots->reset();
+		actions.clear();
+		outbox.clear();
+	}
 	unplaced.clear();
 	ready = synced = agents = false;
 	right_click = {};
@@ -204,9 +221,33 @@ bool Workstation::sendMessage(const std::string &json)
 	u32 prefix[] = {htole32(static_cast<u32>(json.size())), 0};
 	std::string bytes(reinterpret_cast<char *>(prefix), sizeof(prefix));
 	bytes += json;
+	if (bots) {
+		// Its host may be busy for a moment, and the queue loses nothing.
+		if (fd < 0)
+			return false;
+		outbox += bytes;
+		return flush();
+	}
 	if (send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) != (ssize_t)bytes.size()) {
 		disconnect();
 		return false;
+	}
+	return true;
+}
+
+bool Workstation::flush()
+{
+	while (!outbox.empty()) {
+		const ssize_t sent = send(fd, outbox.data(), outbox.size(), MSG_NOSIGNAL);
+		if (sent < 0 && errno == EINTR)
+			continue;
+		if (sent < 0 && (errno == EAGAIN || errno == ENOBUFS) && outbox.size() <= 1024 * 1024)
+			return true;
+		if (sent <= 0) {
+			disconnect();
+			return false;
+		}
+		outbox.erase(0, sent);
 	}
 	return true;
 }
@@ -256,6 +297,8 @@ void Workstation::openStation(Station &station)
 
 bool Workstation::OnEvent(const SEvent &event)
 {
+	if (bots)
+		return bots->onEvent(event) || previous->OnEvent(event);
 	if (event.EventType == EET_KEY_INPUT_EVENT) {
 		const u32 key = event.KeyInput.SystemKeyCode;
 		const bool ignored = menu_keys.count(key);
@@ -423,18 +466,25 @@ bool Workstation::OnEvent(const SEvent &event)
 
 void Workstation::step(bool enabled)
 {
-	active = enabled && device->isWindowFocused();
+	active = enabled && device->isWindowActive() && device->isWindowFocused();
 	if (fd < 0) {
 		if (Clock::now() < deadline)
 			return;
 		fd = connectLocal("bridge-0.sock");
 		deadline = Clock::now() + std::chrono::seconds(1);
 #ifdef BLOCKYOS_AGENT_APPS
-		if (fd < 0 || !sendMessage(R"({"type":"hello","version":3})"))
+		const char *hello = R"({"type":"hello","version":3})";
 #else
-		if (fd < 0 || !sendMessage(R"({"type":"hello","version":2})"))
+		const char *hello = R"({"type":"hello","version":2})";
 #endif
+		if (fd < 0 || !sendMessage(bots ? R"({"type":"hello","version":4})" : hello))
 			return;
+	}
+	if (bots) {
+		if (flush() && !receive())
+			disconnect();
+		bots->step(enabled);
+		return;
 	}
 #ifdef BLOCKYOS_AGENT_APPS
 	const bool busy = busyForPermission();
@@ -474,24 +524,34 @@ void Workstation::step(bool enabled)
 // compositor is continuously writable. Never read past the validated prefix.
 bool Workstation::receive()
 {
-	for (int i = 0; i < 32; ++i) {
-		if (!received)
-			buffer.resize(8);
-		const ssize_t count = recv(fd, buffer.data() + received, buffer.size() - received, 0);
+	// The Mac host fills its socket many times for one panel. Stay with a message
+	// that has started, or it would take several ticks to arrive.
+	const auto end = Clock::now() + std::chrono::milliseconds(6);
+	for (int i = 0; bots ? Clock::now() < end : i < 32; ++i) {
+		u32 header = 0, size = 0;
+		size_t want = 8;
+		if (received >= 8) {
+			header = readLE(buffer.data());
+			size = readLE(buffer.data() + 4);
+			if (!header || header > 65536 || size > 64 * 1024 * 1024)
+				return false;
+			want += size_t(header) + size;
+		}
+		if (buffer.size() < want)
+			buffer.resize(want);
+		const ssize_t count = recv(fd, buffer.data() + received, want - received, 0);
+		if (count < 0 && errno == EAGAIN && bots && received) {
+			pollfd wait{fd, POLLIN, 0};
+			poll(&wait, 1, 1);
+			continue;
+		}
 		if (count < 0)
 			return errno == EAGAIN || errno == EINTR;
 		if (!count)
 			return false;
 		received += count;
-		if (received != buffer.size())
+		if (received != want || !header)
 			continue;
-		const u32 header = readLE(buffer.data()), size = readLE(buffer.data() + 4);
-		if (!header || header > 65536 || size > 64 * 1024 * 1024)
-			return false;
-		if (received == 8) {
-			buffer.resize(8 + header + size);
-			continue;
-		}
 		Json::Value msg;
 		Json::CharReaderBuilder builder;
 		builder["failIfExtra"] = true;
@@ -508,6 +568,12 @@ bool Workstation::receive()
 
 bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 {
+	if (bots) {
+		if (bots->handle(msg, pixels, size))
+			return true;
+		errorstream << "BlockyOS bridge message refused: " << compact(msg["type"]) << std::endl;
+		return false;
+	}
 	const auto &type = msg["type"];
 	if (!ready) {
 		if (size || type != "hello" || msg["version"] != 0)
@@ -632,7 +698,8 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 		return false;
 	if (type == "frame") {
 		const bool first = station && !station->texture;
-		if (!msg["serial"].isUInt64() || !upload(station, msg, pixels, size))
+		if (!msg["serial"].isUInt64() || !upload(station ? &station->texture : nullptr,
+				surface, msg, pixels, size))
 			return false;
 		if (!sendMessage(R"({"type":"frame_ack","surface":)" + std::to_string(surface) +
 				R"(,"serial":)" + std::to_string(msg["serial"].asUInt64()) + "}"))
@@ -698,7 +765,8 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	return true;
 }
 
-bool Workstation::upload(Station *station, const Json::Value &msg, const char *pixels, u32 size)
+bool Workstation::upload(video::ITexture **target, u32 surface, const Json::Value &msg,
+		const char *pixels, u32 size)
 {
 	if (!msg["width"].isUInt() || !msg["height"].isUInt() || !msg["stride"].isUInt() ||
 			(msg["format"] != "argb8888" && msg["format"] != "xrgb8888"))
@@ -708,16 +776,26 @@ bool Workstation::upload(Station *station, const Json::Value &msg, const char *p
 	if (!w || !h || w > 8192 || h > 8192 || stride < w * 4 ||
 			static_cast<u64>(stride) * h != size)
 		return false;
-	if (!station)
+	if (!target)
 		return true;
-	auto &texture = station->texture;
+	auto &texture = *target;
 	const core::dimension2du dimensions(w, h);
+	core::rect<s32> area(0, 0, w, h);
+	const auto &damage = msg["damage"];
+	if (bots && texture && damage.isObject() && damage["x"].isUInt() && damage["y"].isUInt() &&
+			damage["width"].isUInt() && damage["height"].isUInt()) {
+		const u64 x = damage["x"].asUInt(), y = damage["y"].asUInt();
+		const u64 right = x + damage["width"].asUInt(), bottom = y + damage["height"].asUInt();
+		if (right <= w && bottom <= h)
+			area = core::rect<s32>(x, y, right, bottom);
+	}
 	if (!texture || texture->getSize() != dimensions) {
+		area = core::rect<s32>(0, 0, w, h);
 		if (texture)
 			driver->removeTexture(texture);
 		const bool mipmaps = driver->getTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, false);
-		const std::string name = std::string("#blockyos/") + std::to_string(station->surface);
+		const std::string name = std::string("#blockyos/") + std::to_string(surface);
 		texture = driver->addTexture(dimensions, name.c_str(), video::ECF_A8R8G8B8);
 		driver->setTextureCreationFlag(video::ETCF_CREATE_MIP_MAPS, mipmaps);
 		if (!texture || texture->getSize() != dimensions ||
@@ -725,6 +803,9 @@ bool Workstation::upload(Station *station, const Json::Value &msg, const char *p
 			return false;
 		actionstream << "BlockyOS texture " << w << "x" << h << std::endl;
 	}
+	if (bots && (!area.getArea() || texture->updateArea(area, pixels +
+			size_t(area.UpperLeftCorner.Y) * stride + area.UpperLeftCorner.X * 4, stride)))
+		return true;
 	auto *dest = static_cast<char *>(texture->lock(video::ETLM_WRITE_ONLY));
 	if (!dest)
 		return false;
@@ -745,7 +826,7 @@ bool Workstation::isScreen(const std::string &name)
 			name == "blockyos:monitor";
 }
 
-static bool isCharacter(const GenericCAO *object)
+bool Workstation::isCharacter(const GenericCAO *object)
 {
 	return object && !object->isPlayer() && object->getProperties().is_visible &&
 			object->getProperties().visual == OBJECTVISUAL_MESH &&
@@ -791,6 +872,8 @@ void Workstation::updateTarget(Client *client, const PointedThing &pointed)
 	open_chest = false;
 	chest = on_node && name_at(pos) == "blockyos:chest" ?
 			std::optional<v3s16>(pos) : std::nullopt;
+	if (bots)
+		return;
 	if (pick_app && screen && isScreen(name_at(*screen)) && menus)
 		showApps(client, *screen, name_at(*screen));
 	pick_app = false;
@@ -944,7 +1027,7 @@ std::string Workstation::binding(const std::string &setting, bool keyboard_only)
 	return "Unbound";
 }
 
-std::string Workstation::pauseForm()
+std::string Workstation::pauseForm() const
 {
 	auto key = [](const char *setting) {
 		auto label = binding(setting);
@@ -971,22 +1054,39 @@ std::string Workstation::pauseForm()
 		"button[0.72,5.1;4.8,1;btn_settings;Settings]"
 		"box[6,0.72;0.04,6.86;#46604BFF]"
 		"style_type[label;textcolor=#BDE288;font=bold]"
-		"label[6.55,1;World]label[6.55,4.97;Apps]"
+		"label[6.55,1;World]label[6.55,4.97;" + (bots ? "Bots" : "Apps") + "]"
 		"style_type[label;textcolor=#FFF8E4;font=normal]"
 		"label[6.55,1.72;Move / look]label[9.7,1.72;" + key("keymap_forward") + " " +
 			key("keymap_left") + " " + key("keymap_backward") + " " + key("keymap_right") + "  /  Mouse]"
 		"label[6.55,2.32;Jump / sneak]label[9.7,2.32;" + key("keymap_jump") + "  /  " + key("keymap_sneak") + "]"
 		"label[6.55,2.92;Sprint / view]label[9.7,2.92;" + key("keymap_aux1") + "  /  " + key("keymap_camera_mode") + "]"
 		"label[6.55,3.52;Select / drop]label[9.7,3.52;1-9 or scroll  /  " + key("keymap_drop") + "]"
-		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]"
+		"label[6.55,4.12;Dig / place]label[9.7,4.12;" + key("keymap_dig") + "  /  " + key("keymap_place") + "]" + (bots ?
+		"label[6.55,5.67;Talk]label[9.7,5.67;Right click / Enter]"
+		"label[6.55,6.27;Dictate]label[9.7,6.27;Hold " + key("keymap_blockyos_talk") + "]"
+		"label[6.55,6.87;Go to who needs you]label[9.7,6.87;" + key("keymap_blockyos_next") + "]"
+		"label[6.55,7.47;Close a conversation]label[9.7,7.47;Esc]" :
 		"label[6.55,5.67;Open / type]label[9.7,5.67;Enter / Right click]"
 		"label[6.55,6.27;Stop typing / resize]label[9.7,6.27;Esc  /  F9]"
 		"label[6.55,6.87;Close app]label[9.7,6.87;Super+W / F10]"
-		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]";
+		"label[6.55,7.47;F6  Swap     F7  Next app     F8  Tile]");
+}
+
+bool Workstation::wantsCursor() const
+{
+#ifdef BLOCKYOS_AGENT_APPS
+	if (permission)
+		return true;
+#endif
+	return bots && bots->isOpen();
 }
 
 void Workstation::drawFocused()
 {
+	if (bots) {
+		bots->draw();
+		return;
+	}
 #ifdef BLOCKYOS_AGENT_APPS
 	if (permission) {
 		drawPermission();
@@ -1028,13 +1128,6 @@ void Workstation::drawNormal()
 }
 
 namespace {
-std::string compact(const Json::Value &value)
-{
-	Json::StreamWriterBuilder builder;
-	builder["indentation"] = "";
-	return Json::writeString(builder, value);
-}
-
 bool coordinate(const Json::Value &v)
 {
 	return v.isInt() && v.type() != Json::realValue && v.asInt() >= -31000 && v.asInt() <= 31000;
@@ -1174,7 +1267,7 @@ void Workstation::agentResult(const std::string &body)
 		return;
 	}
 	const auto &msg = parsed;
-	if (!msg.isObject())
+	if (!msg.isObject() || (bots && bots->fromGame(msg)))
 		return;
 	if (msg["type"] == "ready" && msg.size() == 1) {
 		for (const auto &s : stations)
