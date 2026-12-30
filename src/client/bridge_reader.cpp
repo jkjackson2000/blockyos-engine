@@ -6,9 +6,6 @@
 #include <cerrno>
 #include <cstring>
 #include <poll.h>
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#endif
 #include <sys/socket.h>
 #include <utility>
 
@@ -101,11 +98,6 @@ bool BridgeReader::read(Message &message)
 void BridgeReader::run()
 {
 	Thread::setName("BridgeReader");
-#ifdef __APPLE__
-	// It wakes about a thousand times for one panel. On a busy Mac an ordinary
-	// thread waits its turn each time.
-	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
 	while (true) {
 		Message message;
 		const bool ok = read(message);
