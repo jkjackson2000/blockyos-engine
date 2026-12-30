@@ -4,7 +4,7 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "game_formspec.h"
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 #include "workstation.h"
 #endif
 
@@ -204,7 +204,7 @@ public:
 
 static bool isBlockyDesktop()
 {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 	return dynamic_cast<Workstation *>(RenderingEngine::get_raw_device()->getEventReceiver());
 #else
 	return false;
@@ -390,7 +390,7 @@ void GameFormSpec::showPlayerInventory(const std::string *fs_override)
 
 void GameFormSpec::showPauseMenu()
 {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 	if (isBlockyDesktop()) {
 		GUIFormSpecMenu::create(m_formspec, m_client, m_rendering_engine->get_gui_env(),
 				new FormspecFormSource(Workstation::pauseForm()),

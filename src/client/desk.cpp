@@ -15,7 +15,7 @@
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
 #include <json/json.h>
-#include <linux/input-event-codes.h>
+#include "evdev_codes.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>

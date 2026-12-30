@@ -4,7 +4,7 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "game_internal.h"
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 #include "workstation.h"
 #endif
 
@@ -510,7 +510,7 @@ void Game::run()
 	porting::setPlayingNowNotification(true);
 #endif
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 	// BlockyOS #26. Opt-in only for the local, unprivileged desktop game.
 	std::unique_ptr<Workstation> workstation;
 	if (simple_singleplayer_mode && server && server->getGameSpec()->id == "blockyos" &&
@@ -569,13 +569,13 @@ void Game::run()
 		// since it's invisible to the user. But it needs to be consistent.
 		updateCameraOffset();
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 		if (workstation)
 			workstation->step(device->isWindowActive() && !isMenuActive() &&
 					!gui_chat_console->isOpen());
 #endif
 		processUserInput(dtime);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 		const bool typing = workstation && workstation->capturesInput();
 		if (typing)
 			m_first_loop_after_window_activation = true;
@@ -598,7 +598,7 @@ void Game::run()
 					cam_damp_lambda
 			);
 		}
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 		if (typing) {
 			// Also suppress auto-forward, toggle keys and auto-jump.
 			PlayerControl idle;
@@ -621,7 +621,7 @@ void Game::run()
 		updateCamera(dtime);
 		updateSound(dtime);
 		processPlayerInteraction(dtime, m_game_ui->m_flags.show_hud);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 		if (workstation) {
 			workstation->updateTarget(client, runData.pointed_old);
 			if (workstation->capturesInput())
@@ -2291,7 +2291,7 @@ void Game::handleClientEvent_ShowFormSpec(ClientEvent *event, CameraOrientation 
 {
 	auto &fs = event->show_formspec;
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 	if (m_workstation && *fs.formname == "blockyos:agent_result") {
 		m_workstation->agentResult(*fs.formspec);
 	} else
@@ -3298,7 +3298,7 @@ void Game::handlePointingAtObject(const PointedThing &pointed, const ItemStack &
 		}
 	} else if (wasKeyDown(KeyType::PLACE)) {
 		infostream << "Pressed place button while pointing at object" << std::endl;
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 		if (m_workstation)
 			m_workstation->usedObject(dynamic_cast<GenericCAO *>(object));
 #endif
@@ -3313,7 +3313,7 @@ void Game::handleDigging(const PointedThing &pointed, const v3s16 &nodepos,
 	// See also: serverpackethandle.cpp, action == 2
 	LocalPlayer *player = client->getEnv().getLocalPlayer();
 	ClientMap &map = client->getEnv().getClientMap();
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 	// BlockyOS #86. Lua cannot see Linux processes, so check on every frame
 	// of a local dig, including the one that would complete it.
 	if (m_workstation && m_workstation->guardDig(client, nodepos)) {

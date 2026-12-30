@@ -22,15 +22,58 @@
 #include <IVideoDriver.h>
 #include <IGUIFont.h>
 #include <json/json.h>
-#include <linux/input-event-codes.h>
+#include "evdev_codes.h"
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libkern/OSByteOrder.h>
+#define htole32 OSSwapHostToLittleInt32
+#define le32toh OSSwapLittleToHostInt32
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 #include <cstring>
 #include <memory>
 #include <sstream>
 
 namespace {
+bool samePerson(int fd)
+{
+#ifdef __APPLE__
+	uid_t uid;
+	gid_t gid;
+	return !getpeereid(fd, &uid, &gid) && uid == geteuid();
+#else
+	ucred peer{};
+	socklen_t size = sizeof(peer);
+	return !getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) && peer.uid == geteuid();
+#endif
+}
+
+int openSocket()
+{
+#ifdef __APPLE__
+	const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return -1;
+	// The default buffers hold 8 KB, and a panel is several megabytes.
+	const int on = 1, in = 4 * 1024 * 1024, out = 256 * 1024;
+	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &in, sizeof(in));
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &out, sizeof(out));
+	if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) ||
+			fcntl(fd, F_SETFD, FD_CLOEXEC) || fcntl(fd, F_SETFL, O_NONBLOCK)) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+#else
+	return socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#endif
+}
+
 int connectLocal(const char *name)
 {
 	const char *dir = getenv("XDG_RUNTIME_DIR");
@@ -42,13 +85,10 @@ int connectLocal(const char *name)
 	if (path.size() >= sizeof(addr.sun_path))
 		return -1;
 	memcpy(addr.sun_path, path.c_str(), path.size() + 1);
-	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	const int fd = openSocket();
 	if (fd < 0)
 		return -1;
-	ucred peer{};
-	socklen_t size = sizeof(peer);
-	if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) ||
-			getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != geteuid()) {
+	if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) || !samePerson(fd)) {
 		close(fd);
 		return -1;
 	}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 BlockyOS contributors
-// Linux, unprivileged. Compile with c++ -std=c++17 -Isrc.
+// Linux or macOS, unprivileged. Compile with c++ -std=c++17 -Isrc.
 #include "client/chest_files.h"
 #include <cassert>
 #include <filesystem>

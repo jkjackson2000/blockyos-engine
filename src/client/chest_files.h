@@ -8,15 +8,17 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
-#include <linux/openat2.h>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
+#ifdef __linux__
+#include <linux/openat2.h>
+#include <sys/syscall.h>
+#endif
 
-// Linux-only local operations. Paths and selections are produced by the
+// Local file operations. Paths and selections are produced by the
 // native browser, never from node metadata, inventory fields or Lua.
 namespace chest {
 struct Entry {
@@ -54,10 +56,16 @@ class Files {
 
 	int resolve(const std::string &path, bool folder) const
 	{
+#ifdef __APPLE__
+		// Every component comes from validName, so none of them is "..".
+		return openat(home.value, path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK |
+				O_NOFOLLOW_ANY | (folder ? O_DIRECTORY : 0));
+#else
 		struct open_how how{};
 		how.flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | (folder ? O_DIRECTORY : 0);
 		how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
 		return syscall(SYS_openat2, home.value, path.c_str(), &how, sizeof(how));
+#endif
 	}
 
 	static std::string taken()
@@ -68,9 +76,13 @@ class Files {
 public:
 	static bool matches(const Entry &entry, const struct stat &now)
 	{
+#ifdef __APPLE__
+		const auto &a = entry.info.st_ctimespec, &b = now.st_ctimespec;
+#else
+		const auto &a = entry.info.st_ctim, &b = now.st_ctim;
+#endif
 		return entry.info.st_dev == now.st_dev && entry.info.st_ino == now.st_ino &&
-				entry.info.st_ctim.tv_sec == now.st_ctim.tv_sec &&
-				entry.info.st_ctim.tv_nsec == now.st_ctim.tv_nsec;
+				a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 	}
 
 	Files() : home(openHome()) {}
@@ -173,7 +185,14 @@ public:
 		if (fstatat(src.value, entry.name.c_str(), &info, AT_SYMLINK_NOFOLLOW) ||
 				!matches(entry, info))
 			return "This item changed. Select it again.";
-		if (renameat2(src.value, entry.name.c_str(), dst.value, name.c_str(), RENAME_NOREPLACE))
+#ifdef __APPLE__
+		const int failed = renameatx_np(src.value, entry.name.c_str(), dst.value,
+				name.c_str(), RENAME_EXCL);
+#else
+		const int failed = renameat2(src.value, entry.name.c_str(), dst.value,
+				name.c_str(), RENAME_NOREPLACE);
+#endif
+		if (failed)
 			return taken();
 		return {};
 	}
