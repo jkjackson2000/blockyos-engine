@@ -1,3 +1,4 @@
+// Modified by BlockyOS 2026-12-29 for typing into a session panel (#130).
 // Modified by BlockyOS 2026-12-15 for queued Shift-clicks (#51).
 // Modified by BlockyOS 2026-12-14 for programmatic field focus (#58).
 // Copyright (C) 2002-2012 Nikolaus Gebhardt
@@ -31,6 +32,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cassert>
+#ifdef BLOCKYOS_TEST_INPUT
+#include <fstream>
+#include <sstream>
+#endif
+#ifdef __APPLE__
+#include <objc/message.h>
+#endif
 
 #ifdef _IRR_EMSCRIPTEN_PLATFORM_
 #include <emscripten.h>
@@ -59,6 +67,7 @@
 	#define SDL_EVENT_MOUSE_BUTTON_UP SDL_MOUSEBUTTONUP
 
 	#define SDL_EVENT_TEXT_INPUT SDL_TEXTINPUT
+	#define SDL_EVENT_TEXT_EDITING SDL_TEXTEDITING
 	#define SDL_EVENT_KEY_DOWN SDL_KEYDOWN
 	#define SDL_EVENT_KEY_UP SDL_KEYUP
 	#define SDL_EVENT_QUIT SDL_QUIT
@@ -362,8 +371,46 @@ SDL_Gamepad *CIrrDeviceSDL::getRecentGamepad() const
 }
 #endif
 
+bool CIrrDeviceSDL::isRelativeMouseMode() const
+{
+#ifdef BLOCKYOS_TEST_INPUT
+	return TestRelative;
+#elif defined(_IRR_USE_SDL3_)
+	return SDL_GetWindowRelativeMouseMode(Window);
+#else
+	return SDL_GetRelativeMouseMode();
+#endif
+}
+
+void CIrrDeviceSDL::setTextInputArea(const core::rect<s32> *area)
+{
+	if (!Window)
+		return;
+	Composing = false;
+	if (!area) {
+		TextArea.reset();
+		SDL_StopTextInput(Window);
+		return;
+	}
+	TextArea = *area;
+	// SDL takes window coordinates, not pixels.
+	SDL_Rect rect;
+	rect.x = area->UpperLeftCorner.X / ScaleX;
+	rect.y = area->UpperLeftCorner.Y / ScaleY;
+	rect.w = area->getWidth() / ScaleX;
+	rect.h = area->getHeight() / ScaleY;
+#ifdef _IRR_USE_SDL3_
+	SDL_SetTextInputArea(Window, &rect, 0);
+#else
+	SDL_SetTextInputRect(&rect);
+#endif
+	SDL_StartTextInput(Window);
+}
+
 void CIrrDeviceSDL::resetReceiveTextInputEvents()
 {
+	if (TextArea)
+		return;
 	gui::IGUIElement *elem = GUIEnvironment->getFocus();
 	if (elem && elem->acceptsIME()) {
 		// IBus seems to have an issue where dead keys and compose keys do not
@@ -560,10 +607,45 @@ void CIrrDeviceSDL::logAttributes()
 	os::Printer::log(sdl_attr.c_str());
 }
 
+#ifdef __APPLE__
+// SDL gives Command+W to a menu item that quits the game. The key belongs to
+// whatever is being typed into. Command+Q still quits.
+static void freeCloseShortcut()
+{
+	const auto get = [](id object, const char *name) {
+		return reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(object, sel_registerName(name));
+	};
+	const auto count = [](id object) {
+		return reinterpret_cast<long (*)(id, SEL)>(objc_msgSend)(object, sel_registerName("numberOfItems"));
+	};
+	const auto at = [](id object, long i) {
+		return reinterpret_cast<id (*)(id, SEL, long)>(objc_msgSend)(object, sel_registerName("itemAtIndex:"), i);
+	};
+	const auto text = [](const char *value) {
+		return reinterpret_cast<id (*)(id, SEL, const char *)>(objc_msgSend)(
+				reinterpret_cast<id>(objc_getClass("NSString")), sel_registerName("stringWithUTF8String:"), value);
+	};
+	id bar = get(get(reinterpret_cast<id>(objc_getClass("NSApplication")), "sharedApplication"), "mainMenu");
+	for (long i = 0; bar && i < count(bar); ++i) {
+		id menu = get(at(bar, i), "submenu");
+		for (long j = 0; menu && j < count(menu); ++j) {
+			id item = at(menu, j);
+			if (reinterpret_cast<BOOL (*)(id, SEL, id)>(objc_msgSend)(get(item, "keyEquivalent"),
+					sel_registerName("isEqualToString:"), text("w")))
+				reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(item,
+						sel_registerName("setKeyEquivalent:"), text(""));
+		}
+	}
+}
+#endif
+
 bool CIrrDeviceSDL::createWindow()
 {
 	if (Close)
 		return false;
+#ifdef __APPLE__
+	freeCloseShortcut();
+#endif
 
 	if (createWindowWithContext())
 		return true;
@@ -643,6 +725,10 @@ bool CIrrDeviceSDL::createWindowWithContext()
 {
 	u32 SDL_Flags = 0;
 	SDL_Flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef BLOCKYOS_TEST_INPUT
+	if (getenv("BLOCKYOS_TEST_1X"))
+		SDL_Flags &= ~SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#endif
 
 #ifndef _IRR_USE_SDL3_
 	SDL_Flags |= getFullscreenFlag(CreationParams.Fullscreen);
@@ -765,12 +851,24 @@ bool CIrrDeviceSDL::createWindowWithContext()
 #endif
 
 	updateSizeAndScale();
-	if (ScaleX != 1.0f || ScaleY != 1.0f) {
+	int width = CreationParams.WindowSize.Width / ScaleX;
+	int height = CreationParams.WindowSize.Height / ScaleY;
+#if defined(__APPLE__) && !defined(_IRR_USE_SDL3_)
+	// macOS shrinks a window that does not fit the screen without telling SDL,
+	// and then every click lands in the wrong place.
+	SDL_Rect screen;
+	int title = 0;
+	if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(Window), &screen) == 0) {
+		SDL_GetWindowBordersSize(Window, &title, nullptr, nullptr, nullptr);
+		width = std::min(width, screen.w);
+		height = std::min(height, screen.h - title);
+	}
+#endif
+	if (width != static_cast<int>(CreationParams.WindowSize.Width) ||
+			height != static_cast<int>(CreationParams.WindowSize.Height)) {
 		// The given window size is in pixels, not in screen coordinates.
 		// We can only do the conversion now since we didn't know the scale before.
-		SDL_SetWindowSize(Window,
-				static_cast<int>(CreationParams.WindowSize.Width / ScaleX),
-				static_cast<int>(CreationParams.WindowSize.Height / ScaleY));
+		SDL_SetWindowSize(Window, width, height);
 		// Re-center, otherwise large, non-maximized windows go offscreen.
 		SDL_SetWindowPosition(Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 		updateSizeAndScale();
@@ -823,6 +921,101 @@ static int wrap_PollEvent(SDL_Event *ev)
 	return ret;
 }
 
+#ifdef BLOCKYOS_TEST_INPUT
+void CIrrDeviceSDL::readTestInput()
+{
+	static std::ifstream file;
+	const char *path = getenv("BLOCKYOS_TEST_INPUT");
+	if (!path)
+		return;
+	if (!file.is_open()) {
+		file.open(path);
+		return;
+	}
+	file.clear();
+	file.seekg(file.tellg()); // or it stays at the end it saw before
+	static std::string line;
+	for (char c; file.get(c);) {
+		if (c != '\n') {
+			line += c;
+			continue;
+		}
+		std::istringstream in(line);
+		line.clear();
+		std::string kind;
+		in >> kind;
+		SDL_Event ev{};
+		const u32 window = SDL_GetWindowID(Window);
+		if (kind == "key") {
+			int scancode = 0, down = 0, mod = 0;
+			in >> scancode >> down >> mod;
+			ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+			ev.key.windowID = window;
+			ev.key.keysym.scancode = static_cast<SDL_Scancode>(scancode);
+			ev.key.keysym.sym = SDL_GetKeyFromScancode(ev.key.keysym.scancode);
+			ev.key.keysym.mod = mod;
+		} else if (kind == "text" || kind == "edit") {
+			std::string text;
+			std::getline(in >> std::ws, text);
+			ev.type = kind == "text" ? SDL_EVENT_TEXT_INPUT : SDL_EVENT_TEXT_EDITING;
+			SDL_utf8strlcpy(ev.text.type == SDL_EVENT_TEXT_INPUT ? ev.text.text : ev.edit.text,
+					text.c_str(), sizeof(ev.text.text));
+		} else if (kind == "move") {
+			ev.type = SDL_EVENT_MOUSE_MOTION;
+			in >> ev.motion.x >> ev.motion.y >> ev.motion.xrel >> ev.motion.yrel;
+		} else if (kind == "button") {
+			int button = 0, down = 0;
+			in >> button >> down >> ev.button.x >> ev.button.y;
+			ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+			ev.button.button = button;
+		} else if (kind == "wheel") {
+			ev.type = SDL_EVENT_MOUSE_WHEEL;
+			in >> ev.wheel.preciseX >> ev.wheel.preciseY;
+		} else if (kind == "quit") {
+			ev.type = SDL_EVENT_QUIT;
+		} else {
+			if (kind == "focus")
+				in >> TestFocus;
+			else if (kind == "size") {
+				int w = 0, h = 0;
+				in >> w >> h;
+				SDL_SetWindowSize(Window, w, h);
+			} else if (kind == "shot")
+				in >> TestShot;
+			else if (kind == "frames") {
+				std::string out;
+				if (TestFrames)
+					fclose(TestFrames);
+				TestFrames = in >> out ? fopen(out.c_str(), "w") : nullptr;
+			}
+			continue;
+		}
+		SDL_PushEvent(&ev);
+	}
+}
+
+void CIrrDeviceSDL::finishTestFrame()
+{
+	if (!TestShot.empty()) {
+		if (auto *image = VideoDriver->createScreenShot()) {
+			const std::string part = TestShot + ".part.png";
+			VideoDriver->writeImageToFile(image, part.c_str());
+			image->drop();
+			rename(part.c_str(), TestShot.c_str());
+		}
+		TestShot.clear();
+	}
+	if (TestFrames) {
+		const u64 now = SDL_GetPerformanceCounter();
+		if (TestFrameStart)
+			fprintf(TestFrames, "%.3f\n", (now - TestFrameStart) * 1000.0 / SDL_GetPerformanceFrequency());
+		TestFrameStart = now;
+	} else {
+		TestFrameStart = 0;
+	}
+}
+#endif
+
 //! runs the device. Returns false if device wants to be deleted
 bool CIrrDeviceSDL::run()
 {
@@ -835,6 +1028,10 @@ bool CIrrDeviceSDL::run()
 		if (focus && focus->acceptsIME())
 			resetReceiveTextInputEvents();
 	}
+
+#ifdef BLOCKYOS_TEST_INPUT
+	readTestInput();
+#endif
 
 	SEvent irrevent;
 	SDL_Event SDL_event;
@@ -876,12 +1073,7 @@ bool CIrrDeviceSDL::run()
 
 			MouseXRel = static_cast<s32>(SDL_event.motion.xrel * ScaleX);
 			MouseYRel = static_cast<s32>(SDL_event.motion.yrel * ScaleY);
-#ifdef _IRR_USE_SDL3_
-			if (!SDL_GetWindowRelativeMouseMode(Window))
-#else
-			if (!SDL_GetRelativeMouseMode())
-#endif
-			{
+			if (!isRelativeMouseMode()) {
 				MouseX = static_cast<s32>(SDL_event.motion.x * ScaleX);
 				MouseY = static_cast<s32>(SDL_event.motion.y * ScaleY);
 			} else {
@@ -917,10 +1109,19 @@ bool CIrrDeviceSDL::run()
 			irrevent.MouseInput.Y = MouseY;
 
 			// wheel y can be 0 if scrolling sideways
-			if (irrevent.MouseInput.Wheel == 0.0f)
-				break;
+			if (irrevent.MouseInput.Wheel != 0.0f)
+				postEventFromUser(irrevent);
 
-			postEventFromUser(irrevent);
+			if (TextArea) {
+#if defined(_IRR_USE_SDL3_) || !SDL_VERSION_ATLEAST(2, 0, 18)
+				irrevent.MouseInput.Wheel = SDL_event.wheel.x;
+#else
+				irrevent.MouseInput.Wheel = SDL_event.wheel.preciseX;
+#endif
+				irrevent.MouseInput.Event = EMIE_MOUSE_WHEEL_SIDEWAYS;
+				if (irrevent.MouseInput.Wheel != 0.0f)
+					postEventFromUser(irrevent);
+			}
 			break;
 		}
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -1010,7 +1211,12 @@ bool CIrrDeviceSDL::run()
 			break;
 		}
 
+		case SDL_EVENT_TEXT_EDITING:
+			Composing = SDL_event.edit.text[0] != '\0';
+			break;
+
 		case SDL_EVENT_TEXT_INPUT: {
+			Composing = false;
 			irrevent.EventType = EET_STRING_INPUT_EVENT;
 			irrevent.StringInput.Str = new core::stringw();
 			core::utf8ToWString(*irrevent.StringInput.Str, SDL_event.text.text);
@@ -1047,7 +1253,11 @@ bool CIrrDeviceSDL::run()
 
 			// Make sure to only input special characters if something is in focus,
 			// as SDL_EVENT_TEXT_INPUT handles normal unicode already
-			if (SDL_TextInputActive(Window) && !keyIsKnownSpecial(key) && (keymod & SDL_KMOD_CTRL) == 0)
+			if (TextArea) {
+				// These keys edit the unfinished character.
+				if (Composing && SDL_event.type == SDL_EVENT_KEY_DOWN)
+					break;
+			} else if (SDL_TextInputActive(Window) && !keyIsKnownSpecial(key) && (keymod & SDL_KMOD_CTRL) == 0)
 				break;
 
 			irrevent.EventType = EET_KEY_INPUT_EVENT;
@@ -1289,6 +1499,9 @@ float CIrrDeviceSDL::getDisplayDensity() const
 
 void CIrrDeviceSDL::SwapWindow()
 {
+#ifdef BLOCKYOS_TEST_INPUT
+	finishTestFrame();
+#endif
 	SDL_GL_SwapWindow(Window);
 }
 
@@ -1475,6 +1688,9 @@ bool CIrrDeviceSDL::supportsTouchEvents() const
 //! returns if window is active. if not, nothing need to be drawn
 bool CIrrDeviceSDL::isWindowActive() const
 {
+#ifdef BLOCKYOS_TEST_INPUT
+	return TestFocus;
+#endif
 #ifdef _IRR_EMSCRIPTEN_PLATFORM_
 	// Hidden test only does something in some browsers (when tab in background or window is minimized)
 	// In other browsers code automatically doesn't seem to be called anymore.
@@ -1495,6 +1711,9 @@ bool CIrrDeviceSDL::isWindowActive() const
 //! returns if window has focus.
 bool CIrrDeviceSDL::isWindowFocused() const
 {
+#ifdef BLOCKYOS_TEST_INPUT
+	return TestFocus;
+#endif
 	return Window && (SDL_GetWindowFlags(Window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 

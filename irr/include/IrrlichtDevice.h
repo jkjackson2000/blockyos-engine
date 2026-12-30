@@ -167,6 +167,13 @@ public:
 	/** \return True if window has focus. */
 	virtual bool isWindowFocused() const = 0;
 
+	//! Receive typed text without a focused GUI element.
+	/** Text arrives as EET_STRING_INPUT_EVENT. Unlike in an edit box, every
+	key still sends its own event.
+	\param area Where the text goes, so that input methods can open next to
+	it. nullptr ends text input. */
+	virtual void setTextInputArea(const core::rect<s32> *area) {}
+
 	//! Checks if the Irrlicht window is minimized
 	/** \return True if window is minimized. */
 	virtual bool isWindowMinimized() const = 0;

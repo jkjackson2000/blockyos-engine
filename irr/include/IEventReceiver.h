@@ -159,6 +159,10 @@ enum EMOUSE_INPUT_EVENT
 	//! Only generated on emscripten
 	EMIE_MOUSE_LEAVE_CANVAS,
 
+	//! Like EMIE_MOUSE_WHEEL, for sideways scrolling. A positive Wheel is right.
+	//! Only generated while IrrlichtDevice::setTextInputArea is in effect.
+	EMIE_MOUSE_WHEEL_SIDEWAYS,
+
 	//! No real event. Just for convenience to get number of events
 	EMIE_COUNT
 };

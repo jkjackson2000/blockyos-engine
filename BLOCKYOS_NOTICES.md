@@ -15,6 +15,26 @@ with or endorsed by the Luanti project.
 The upstream `README.md` and `LICENSE.txt` are kept unchanged. This file
 covers what BlockyOS changed and how each component is licensed.
 
+## T3 Code bots on macOS (2026-12-29)
+
+For [BlockyOS #130](https://github.com/jkjackson2000/blockyos/issues/130),
+the session client also builds on macOS. With `BLOCKYOS_BOTS=1` it speaks
+bridge version 4. Added MIT-licensed `src/client/bots.{cpp,h}`,
+`bots_hud.cpp`, `bridge_reader.{cpp,h}`, `evdev_codes.h` and `wood.h`, and
+`util/blockyos/test_bots.py` with its fixture mod. Updated `workstation.{cpp,h}`,
+`desk.cpp`, `chest.cpp` and `chest_files.h`. Chests on macOS hold items only.
+
+Changed under their existing licenses: `irr/src/CIrrDeviceSDL.{cpp,h}`,
+`irr/include/IrrlichtDevice.h` and `IEventReceiver.h` (typing and sideways
+scrolling without a focused edit box, Command+W), `irr/include/ITexture.h` and
+`irr/src/COpenGLCoreTexture.h` (partial uploads),
+`src/client/renderingengine.{cpp,h}` (no OpenGL 3 attempt on macOS, even frame
+pacing), `src/client/game.cpp`, `game_formspec.cpp`, `clientlauncher.cpp`,
+`render/plain.cpp`, `src/agent_session.h`, `src/defaultsettings.cpp` and the
+CMake files. The `BLOCKYOS_TEST_INPUT` build option reads input from a file for
+tests. It defaults to off and names its program `luanti-test-input`.
+The combined engine remains LGPL-2.1-or-later.
+
 ## Keyboard navigation (2026-12-15)
 
 For [BlockyOS #51](https://github.com/jkjackson2000/blockyos/issues/51),

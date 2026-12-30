@@ -431,7 +431,10 @@ public:
 		const string tab = browsing ? "files" : "items";
 		string form = "formspec_version[6]size[" + to_string(width) + "," + to_string(height) + "]" +
 				PANEL_STYLE + goButton(tab) + bareButton("close") + "set_focus[" + tab + "]"
-				"button[0.5,0.45;1.6,0.8;items;Items]button[2.25,0.45;1.6,0.8;files;Files]"
+				"button[0.5,0.45;1.6,0.8;items;Items]"
+#ifdef __linux__
+				"button[2.25,0.45;1.6,0.8;files;Files]"
+#endif
 				"image_button_exit[11.75,0.45;0.75,0.75;blockyos_close.png;close;;true;false]";
 		if (!browsing)
 			form += items();

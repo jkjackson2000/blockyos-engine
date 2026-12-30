@@ -19,36 +19,47 @@
 class InputHandler;
 class GenericCAO;
 class Client;
+class Bots;
+class BridgeReader;
 namespace Json { class Value; }
 
-// Linux app blocks share a single keyboard focus.
+// The code the bridge uses for a USB HID scancode, or zero.
+int evdev(u32 scan);
+
+/// Without `utf8` every other character than ASCII takes six or twelve bytes.
+std::string compact(const Json::Value &value, bool utf8 = false);
+
+// Linux app blocks share a single keyboard focus. With BLOCKYOS_BOTS=1 the
+// same connection carries T3 Code bots instead, and Bots takes over.
 // The lifetime of this receiver is strictly inside Game::run.
 class Workstation final : public IEventReceiver
 {
+	friend class Bots;
 public:
 	Workstation(IrrlichtDevice *device, InputHandler *input, Client *client);
 	void agentResult(const std::string &body);
 	~Workstation() override;
 	bool OnEvent(const SEvent &event) override;
 	void step(bool active);
+	bool wantsCursor() const;
+	bool usesBots() const { return bots != nullptr; }
 	bool capturesInput() const
 	{
+		if (bots)
+			return wantsCursor();
 #ifdef BLOCKYOS_AGENT_APPS
 		if (permission)
 			return true;
 #endif
 		return closing || palette || mode != Mode::Walking;
 	}
-#ifdef BLOCKYOS_AGENT_APPS
-	bool askingPermission() const { return permission.has_value(); }
-#endif
 	void updateTarget(Client *client, const PointedThing &pointed);
 	void usedObject(const GenericCAO *object);
 	// True if a local dig must not go ahead. Asks to close a running app.
 	bool guardDig(Client *client, v3s16 pos);
 	void drawBlock(v3s16 offset);
 	void drawFocused();
-	static std::string pauseForm();
+	std::string pauseForm() const;
 
 private:
 	enum class Mode { Walking, Starting, Pending, Typing };
@@ -57,6 +68,7 @@ private:
 	IEventReceiver *previous;
 	InputHandler *input;
 	video::IVideoDriver *driver;
+	std::unique_ptr<Bots> bots;
 	struct Station {
 		v3s16 anchor;
 		std::string node;
@@ -177,6 +189,7 @@ private:
 	void listCommands(bool exact = false);
 	static std::string binding(const std::string &setting, bool keyboard_only = false);
 	static bool isScreen(const std::string &name);
+	static bool isCharacter(const GenericCAO *object);
 	bool shortcut(const SEvent &event, int code);
 	void launchShortcut(Client *client, const std::string &app);
 	void drawPalette();
@@ -209,6 +222,8 @@ private:
 	Clock::time_point deadline{};
 	std::vector<char> buffer;
 	size_t received = 0;
+	std::unique_ptr<BridgeReader> reader;
+	std::string outbox;
 
 	void resetSurface(Station &station);
 	void drawStation(const Station &station, v3s16 offset);
@@ -216,7 +231,11 @@ private:
 	void leave();
 	void focus();
 	bool sendMessage(const std::string &json);
+	bool flush();
 	bool receive();
+	bool receive(const char *header, size_t length, const char *payload, u32 size);
 	bool handle(const Json::Value &msg, const char *pixels, u32 size);
-	bool upload(Station *station, const Json::Value &msg, const char *pixels, u32 size);
+	// Without a texture this only checks the frame.
+	bool upload(video::ITexture **texture, u32 surface, const Json::Value &msg,
+			const char *pixels, u32 size);
 };
