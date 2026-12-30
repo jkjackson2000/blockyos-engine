@@ -38,7 +38,7 @@ std::optional<BridgeReader::Message> BridgeReader::next()
 		return std::nullopt;
 	auto message = std::move(queue.front());
 	queue.pop_front();
-	queued -= message.size;
+	queued -= message.header.size() + message.size;
 	changed.notify_all();
 	return message;
 }
@@ -106,7 +106,7 @@ void BridgeReader::run()
 			ended = true;
 			return;
 		}
-		queued += message.size;
+		queued += message.header.size() + message.size;
 		queue.push_back(std::move(message));
 		changed.wait(lock, [this] { return stopping || queued < MAX_QUEUED; });
 	}

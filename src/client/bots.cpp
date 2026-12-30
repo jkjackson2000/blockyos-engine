@@ -152,7 +152,7 @@ bool Bots::setWorld(const Json::Value &msg)
 			!isList(msg["projects"], 32) ||
 			(!msg["settings"].isNull() && !msg["settings"].isObject()))
 		return false;
-	world = compact(msg);
+	world = compact(msg, true);
 	names.clear();
 	for (const auto &bot : msg["bots"])
 		if (isWhole(bot["surface"]) && bot["name"].isString())
@@ -255,6 +255,7 @@ void Bots::open(u32 surface)
 void Bots::confirm()
 {
 	confirmed = true;
+	spent.insert(held.begin(), held.end());
 	session.device->setTextInputArea(&place);
 	if (auto *cursor = session.device->getCursorControl(); cursor && session.device->isWindowFocused())
 		cursor->setPosition(place.getCenter());

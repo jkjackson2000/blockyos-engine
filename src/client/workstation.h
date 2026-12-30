@@ -26,7 +26,8 @@ namespace Json { class Value; }
 // The code the bridge uses for a USB HID scancode, or zero.
 int evdev(u32 scan);
 
-std::string compact(const Json::Value &value);
+/// Without `utf8` every other character than ASCII takes six or twelve bytes.
+std::string compact(const Json::Value &value, bool utf8 = false);
 
 // Linux app blocks share a single keyboard focus. With BLOCKYOS_BOTS=1 the
 // same connection carries T3 Code bots instead, and Bots takes over.

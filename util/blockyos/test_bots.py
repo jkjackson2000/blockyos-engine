@@ -277,6 +277,16 @@ def test_world(e):
     e.world("send", json='{"type":"ready"}')
     e.wait_log("FIXTURE world_state 7 ", 2)
     check(True, "world_state reaches the game, and again after ready")
+    crowd = world_state(8, jobs=48)
+    crowd["bots"] = [{**crowd["bots"][0], "surface": 10 + i, "id": f"bot-{i}", "name": "😀" * 24} for i in range(16)]
+    crowd["jobs"] = [{**job, "bot": 10, "title": "😀" * 60} for job in crowd["jobs"]]
+    crowd["projects"] = [{"id": f"p{i}", "name": "😀" * 40, "finished": 1} for i in range(32)]
+    e.send(crowd)
+    e.wait_log("FIXTURE world_state 8 ")
+    size = int(e.log().split("FIXTURE world_state 8 bytes ")[1].split()[0])
+    check(size <= len(json.dumps(crowd, ensure_ascii=False).encode()), "a full world named in emoji grows no larger on the way")
+    e.send(world_state(9))
+    e.wait_log("FIXTURE world_state 9 ")
     e.send({"type": "agent_request", "surface": SCOUT, "request": 5, "action": "come_here", "args": {}})
     result = e.expect("agent_result", surface=SCOUT, request=5)
     # The fixture leaves out the position, so the engine must not pass it on as valid.
@@ -709,6 +719,11 @@ def main():
             e.key("n")
             e.key("v")
             check(not e.quiet({"next", "voice"}), "older versions send no bot messages")
+            e.send({"type": "surface_created", "surface": 1, "app_key": "terminal", "instance_token": "p0:60:0"})
+            e.frame(1, 4, 4, bytes(64))
+            e.send({"type": "frame", "surface": 1, "serial": 9, "width": 4, "height": 4, "stride": 16,
+                    "format": "xrgb8888", "damage": {"x": 0, "y": 0, "width": 2, "height": 2}}, bytes(16))
+            check(e.closed.wait(5), "older versions refuse a frame that carries only its damage")
             e.key("tab")
             e.shot("apps")
     print("PASS")

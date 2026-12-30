@@ -129,10 +129,11 @@ int evdev(u32 scan)
 	return scan >= 4 && scan - 4 < std::size(codes) ? codes[scan - 4] : 0;
 }
 
-std::string compact(const Json::Value &value)
+std::string compact(const Json::Value &value, bool utf8)
 {
 	Json::StreamWriterBuilder builder;
 	builder["indentation"] = "";
+	builder["emitUTF8"] = utf8;
 	return Json::writeString(builder, value);
 }
 
@@ -820,7 +821,7 @@ bool Workstation::upload(video::ITexture **target, u32 surface, const Json::Valu
 	const bool whole = static_cast<u64>(stride) * h == size;
 	if (!whole) {
 		// Only the damaged pixels, for a panel that is already here.
-		return target && *target && (*target)->getSize() == dimensions && area.getArea() > 0 &&
+		return bots && target && *target && (*target)->getSize() == dimensions && area.getArea() > 0 &&
 				size == static_cast<u64>(area.getArea()) * 4 && replace(*target, area, pixels, area.getWidth() * 4);
 	}
 	if (!target)
