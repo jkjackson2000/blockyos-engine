@@ -199,6 +199,14 @@ void Workstation::disconnect()
 #endif
 	if (bots) {
 		bots->reset();
+		// Nobody is left to hear how these end.
+		for (const auto &[surface, action] : actions) {
+			Json::Value msg;
+			msg["type"] = "agent_cancel";
+			msg["surface"] = surface;
+			msg["request"] = Json::Value::UInt64(action.request);
+			game->sendInventoryFields("blockyos:agent", {{"json", compact(msg)}});
+		}
 		actions.clear();
 		outbox.clear();
 	}

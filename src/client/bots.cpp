@@ -148,9 +148,9 @@ bool Bots::handle(const Json::Value &msg, const char *pixels, u32 size)
 
 bool Bots::setWorld(const Json::Value &msg)
 {
-	if (!msg["rev"].isIntegral() || !isList(msg["bots"], 16) || !isList(msg["jobs"], 48) ||
-			!isList(msg["projects"], 32) ||
-			(!msg["settings"].isNull() && !msg["settings"].isObject()))
+	if (!msg["rev"].isIntegral() || !msg["settings"].isObject() ||
+			!msg["bots"].isArray() || !msg["jobs"].isArray() || !msg["projects"].isArray() ||
+			!isList(msg["bots"], 16) || !isList(msg["jobs"], 48) || !isList(msg["projects"], 32))
 		return false;
 	world = compact(msg, true);
 	names.clear();

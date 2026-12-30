@@ -45,10 +45,12 @@ core.register_on_player_receive_fields(function(_, formname, fields)
 	local message = core.parse_json(fields.json)
 	if message.type == "agent_request" then
 		core.log("action", "FIXTURE request " .. message.action)
+		if message.action == "walk_to" then return true end -- Still walking.
 		send(('{"type":"agent_result","surface":%d,"request":%d,"status":"ok","data":{}}')
 			:format(message.surface, message.request))
 		return true
 	end
+	if message.type == "agent_cancel" then core.log("action", "FIXTURE cancel " .. message.request) end
 	if message.type ~= "world_state" then return true end
 	revision = message.rev
 	core.log("action", "FIXTURE world_state " .. revision .. " bytes " .. #fields.json)

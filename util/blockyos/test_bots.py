@@ -598,8 +598,9 @@ def test_malformed(e):
             {**good, "damage": {"x": 0, "y": 0, "width": 1, "height": 1}}, bytes(4)),
         "a frame that is too wide": lambda: e.send({**good, "width": 9000, "stride": 36000, "height": 1}, bytes(36000)),
         "world_state without rev": lambda: e.send({"type": "world_state"}),
-        "17 bots": lambda: e.send({"type": "world_state", "rev": 1, "bots": [{}] * 17}),
-        "bots as text": lambda: e.send({"type": "world_state", "rev": 1, "bots": ["x"]}),
+        "world_state without its lists": lambda: e.send({"type": "world_state", "rev": 1}),
+        "17 bots": lambda: e.send({**world_state(), "bots": [{}] * 17}),
+        "bots as text": lambda: e.send({**world_state(), "bots": ["x"]}),
         "a request for the app panel": lambda: e.send(
             {"type": "agent_request", "surface": APP, "request": 1, "action": "come_here", "args": {}}),
     }
@@ -608,13 +609,18 @@ def test_malformed(e):
         if not e.closed.wait(5):
             raise Failure(f"kept the connection after {what}")
         e.conn.close()
-        e.listener.settimeout(5)
-        e.conn, _ = e.listener.accept()
-        e.conn.settimeout(20)
-        e.closed, e.messages, e.taken = threading.Event(), [], 0
-        threading.Thread(target=e.read, args=(e.conn, e.closed, e.messages), daemon=True).start()
-        e.greet_quietly()
+        e.accept_again()
     check(True, f"{len(bad)} malformed messages each end the connection, and it comes back")
+
+
+def test_cancel(e):
+    """The bot must not keep walking for a host that is gone."""
+    e.send({"type": "agent_request", "surface": SCOUT, "request": 77, "action": "walk_to", "args": {"x": 1, "y": 60, "z": 1}})
+    e.wait_log("FIXTURE request walk_to")
+    e.conn.close()
+    e.wait_log("FIXTURE cancel 77")
+    e.accept_again()
+    check(True, "a lost connection cancels what a bot was asked to do")
 
 
 def greet_quietly(self):
@@ -622,7 +628,17 @@ def greet_quietly(self):
         self.greet()
 
 
+def accept_again(self):
+    self.listener.settimeout(5)
+    self.conn, _ = self.listener.accept()
+    self.conn.settimeout(20)
+    self.closed, self.messages, self.taken = threading.Event(), [], 0
+    threading.Thread(target=self.read, args=(self.conn, self.closed, self.messages), daemon=True).start()
+    self.greet_quietly()
+
+
 Engine.greet_quietly = greet_quietly
+Engine.accept_again = accept_again
 
 
 def frame_times(path):
@@ -701,6 +717,7 @@ def main():
             test_resize(e, args)
             test_hud(e)
             test_malformed(e)
+            test_cancel(e)
             test_quit(e)
             errors = [line for line in e.log().splitlines() if "ERROR" in line and "bridge message refused" not in line]
             check(not errors, f"no errors in the log {errors[:3]}")
