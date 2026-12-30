@@ -851,12 +851,24 @@ bool CIrrDeviceSDL::createWindowWithContext()
 #endif
 
 	updateSizeAndScale();
-	if (ScaleX != 1.0f || ScaleY != 1.0f) {
+	int width = CreationParams.WindowSize.Width / ScaleX;
+	int height = CreationParams.WindowSize.Height / ScaleY;
+#if defined(__APPLE__) && !defined(_IRR_USE_SDL3_)
+	// macOS shrinks a window that does not fit the screen without telling SDL,
+	// and then every click lands in the wrong place.
+	SDL_Rect screen;
+	int title = 0;
+	if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(Window), &screen) == 0) {
+		SDL_GetWindowBordersSize(Window, &title, nullptr, nullptr, nullptr);
+		width = std::min(width, screen.w);
+		height = std::min(height, screen.h - title);
+	}
+#endif
+	if (width != static_cast<int>(CreationParams.WindowSize.Width) ||
+			height != static_cast<int>(CreationParams.WindowSize.Height)) {
 		// The given window size is in pixels, not in screen coordinates.
 		// We can only do the conversion now since we didn't know the scale before.
-		SDL_SetWindowSize(Window,
-				static_cast<int>(CreationParams.WindowSize.Width / ScaleX),
-				static_cast<int>(CreationParams.WindowSize.Height / ScaleY));
+		SDL_SetWindowSize(Window, width, height);
 		// Re-center, otherwise large, non-maximized windows go offscreen.
 		SDL_SetWindowPosition(Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 		updateSizeAndScale();
