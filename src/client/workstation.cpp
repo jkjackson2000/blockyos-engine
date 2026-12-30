@@ -3,6 +3,7 @@
 
 #include "workstation.h"
 #include "bots.h"
+#include "bridge_reader.h"
 #include "client.h"
 #include "clientmap.h"
 #include "fontengine.h"
@@ -25,7 +26,6 @@
 #include <json/json.h>
 #include "evdev_codes.h"
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -179,6 +179,7 @@ void Workstation::resetSurface(Station &station)
 void Workstation::disconnect()
 {
 	if (fd >= 0) {
+		reader.reset();
 		close(fd);
 		fd = -1;
 		actionstream << "BlockyOS bridge disconnected" << std::endl;
@@ -479,6 +480,8 @@ void Workstation::step(bool enabled)
 #endif
 		if (fd < 0 || !sendMessage(bots ? R"({"type":"hello","version":4})" : hello))
 			return;
+		if (bots)
+			reader = std::make_unique<BridgeReader>(fd);
 	}
 	if (bots) {
 		if (flush() && !receive())
@@ -524,46 +527,62 @@ void Workstation::step(bool enabled)
 // compositor is continuously writable. Never read past the validated prefix.
 bool Workstation::receive()
 {
-	// The Mac host fills its socket many times for one panel. Stay with a message
-	// that has started, or it would take several ticks to arrive.
-	const auto end = Clock::now() + std::chrono::milliseconds(6);
-	for (int i = 0; bots ? Clock::now() < end : i < 32; ++i) {
-		u32 header = 0, size = 0;
-		size_t want = 8;
-		if (received >= 8) {
-			header = readLE(buffer.data());
-			size = readLE(buffer.data() + 4);
-			if (!header || header > 65536 || size > 64 * 1024 * 1024)
+	if (reader) {
+		const auto end = Clock::now() + std::chrono::milliseconds(8);
+		while (Clock::now() < end) {
+			auto message = reader->next();
+			if (!message)
+				return reader->open();
+			if (!receive(message->header.data(), message->header.size(),
+					message->payload.get(), message->size))
 				return false;
-			want += size_t(header) + size;
+			if (!reader)
+				return true; // A reply could not be sent, and that disconnected.
+			reader->recycle(std::move(*message));
 		}
-		if (buffer.size() < want)
-			buffer.resize(want);
-		const ssize_t count = recv(fd, buffer.data() + received, want - received, 0);
-		if (count < 0 && errno == EAGAIN && bots && received) {
-			pollfd wait{fd, POLLIN, 0};
-			poll(&wait, 1, 1);
-			continue;
-		}
+		return true;
+	}
+	for (int i = 0; i < 32; ++i) {
+		if (!received)
+			buffer.resize(8);
+		const ssize_t count = recv(fd, buffer.data() + received, buffer.size() - received, 0);
 		if (count < 0)
 			return errno == EAGAIN || errno == EINTR;
 		if (!count)
 			return false;
 		received += count;
-		if (received != want || !header)
+		if (received != buffer.size())
 			continue;
-		Json::Value msg;
-		Json::CharReaderBuilder builder;
-		builder["failIfExtra"] = true;
-		builder["rejectDupKeys"] = true;
-		std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+		const u32 header = readLE(buffer.data()), size = readLE(buffer.data() + 4);
+		if (!header || header > 65536 || size > 64 * 1024 * 1024)
+			return false;
+		if (received == 8) {
+			buffer.resize(8 + header + size);
+			continue;
+		}
 		const char *start = buffer.data() + 8;
 		received = 0;
-		if (!reader->parse(start, start + header, &msg, nullptr) || !msg.isObject() ||
-				!handle(msg, start + header, size))
+		if (!receive(start, header, start + header, size))
 			return false;
 	}
 	return true;
+}
+
+bool Workstation::receive(const char *header, size_t length, const char *payload, u32 size)
+{
+	Json::Value msg;
+	Json::CharReaderBuilder builder;
+	builder["failIfExtra"] = true;
+	builder["rejectDupKeys"] = true;
+	builder["stackLimit"] = 64;
+	std::unique_ptr<Json::CharReader> parser(builder.newCharReader());
+	try {
+		if (!parser->parse(header, header + length, &msg, nullptr))
+			return false;
+	} catch (const Json::Exception &) {
+		return false; // nested too deeply
+	}
+	return msg.isObject() && handle(msg, payload, size);
 }
 
 bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
@@ -765,6 +784,20 @@ bool Workstation::handle(const Json::Value &msg, const char *pixels, u32 size)
 	return true;
 }
 
+static bool replace(video::ITexture *texture, const core::rect<s32> &area, const char *pixels, u32 pitch)
+{
+	if (texture->updateArea(area, pixels, pitch))
+		return true;
+	auto *dest = static_cast<char *>(texture->lock(video::ETLM_READ_WRITE));
+	if (!dest)
+		return false;
+	for (s32 y = 0; y < area.getHeight(); ++y)
+		memcpy(dest + (area.UpperLeftCorner.Y + y) * texture->getPitch() + area.UpperLeftCorner.X * 4,
+				pixels + size_t(y) * pitch, area.getWidth() * 4);
+	texture->unlock();
+	return true;
+}
+
 bool Workstation::upload(video::ITexture **target, u32 surface, const Json::Value &msg,
 		const char *pixels, u32 size)
 {
@@ -773,22 +806,26 @@ bool Workstation::upload(video::ITexture **target, u32 surface, const Json::Valu
 		return false;
 	const u32 w = msg["width"].asUInt(), h = msg["height"].asUInt();
 	const u32 stride = msg["stride"].asUInt();
-	if (!w || !h || w > 8192 || h > 8192 || stride < w * 4 ||
-			static_cast<u64>(stride) * h != size)
+	if (!w || !h || w > 8192 || h > 8192 || stride < w * 4)
 		return false;
-	if (!target)
-		return true;
-	auto &texture = *target;
-	const core::dimension2du dimensions(w, h);
 	core::rect<s32> area(0, 0, w, h);
-	const auto &damage = msg["damage"];
-	if (bots && texture && damage.isObject() && damage["x"].isUInt() && damage["y"].isUInt() &&
-			damage["width"].isUInt() && damage["height"].isUInt()) {
+	if (const auto &damage = msg["damage"]; bots && damage.isObject() && damage["x"].isUInt() &&
+			damage["y"].isUInt() && damage["width"].isUInt() && damage["height"].isUInt()) {
 		const u64 x = damage["x"].asUInt(), y = damage["y"].asUInt();
 		const u64 right = x + damage["width"].asUInt(), bottom = y + damage["height"].asUInt();
 		if (right <= w && bottom <= h)
 			area = core::rect<s32>(x, y, right, bottom);
 	}
+	const core::dimension2du dimensions(w, h);
+	const bool whole = static_cast<u64>(stride) * h == size;
+	if (!whole) {
+		// Only the damaged pixels, for a panel that is already here.
+		return target && *target && (*target)->getSize() == dimensions && area.getArea() > 0 &&
+				size == static_cast<u64>(area.getArea()) * 4 && replace(*target, area, pixels, area.getWidth() * 4);
+	}
+	if (!target)
+		return true;
+	auto &texture = *target;
 	if (!texture || texture->getSize() != dimensions) {
 		area = core::rect<s32>(0, 0, w, h);
 		if (texture)
@@ -803,9 +840,9 @@ bool Workstation::upload(video::ITexture **target, u32 surface, const Json::Valu
 			return false;
 		actionstream << "BlockyOS texture " << w << "x" << h << std::endl;
 	}
-	if (bots && (!area.getArea() || texture->updateArea(area, pixels +
-			size_t(area.UpperLeftCorner.Y) * stride + area.UpperLeftCorner.X * 4, stride)))
-		return true;
+	if (bots)
+		return !area.getArea() || replace(texture, area, pixels +
+				size_t(area.UpperLeftCorner.Y) * stride + area.UpperLeftCorner.X * 4, stride);
 	auto *dest = static_cast<char *>(texture->lock(video::ETLM_WRITE_ONLY));
 	if (!dest)
 		return false;

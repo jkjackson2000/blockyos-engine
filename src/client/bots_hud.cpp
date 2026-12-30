@@ -289,7 +289,7 @@ void Bots::drawVoice()
 	// A red light that breathes means the microphone is on.
 	const float now = std::chrono::duration<float>(Clock::now().time_since_epoch()).count();
 	const int dot = pen.px(12), dot_y = y + pad + (title.line - dot) / 2;
-	const float glow = listening ? 0.7f + 0.3f * std::sin(now * 5) : 1;
+	const float glow = listening ? 0.8f + 0.2f * std::sin(now * 4) : 1;
 	session.driver->draw2DRectangle({255, 13, 24, 21},
 			{x + pad - pen.edge(), dot_y - pen.edge(), x + pad + dot + pen.edge(), dot_y + dot + pen.edge()});
 	session.driver->draw2DRectangle(faded(listening ? RED : GOLD, glow),

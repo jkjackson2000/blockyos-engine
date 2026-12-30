@@ -48,6 +48,7 @@ struct FpsControl {
 
 	// all values in microseconds (us)
 	u64 last_time, busy_time, sleep_time;
+	u64 overslept = 0; // only measured on macOS
 };
 
 // Populates fogColor, fogDistance, fogShadingParameter with values from Irrlicht

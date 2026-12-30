@@ -63,9 +63,10 @@ def pixels(path):
 class Engine:
     """One run of the game, and the host's end of the bridge."""
 
-    def __init__(self, args, name, bots=True, conf=""):
+    def __init__(self, args, name, bots=True):
         self.out = args.out
         self.name = name
+        self.send_buffer = args.send_buffer
         # A socket path must fit in 104 bytes.
         self.work = Path(tempfile.mkdtemp(prefix="bx-", dir="/tmp"))
         self.runtime = self.work / "run"
@@ -81,7 +82,7 @@ class Engine:
         self.log_path.unlink(missing_ok=True)
         (self.work / "conf").write_text(
             f"screen_w = {args.width}\nscreen_h = {args.height}\nenable_sound = false\n"
-            f"fps_max = 60\nfps_max_unfocused = 60\ncreative_mode = true\n{conf}")
+            f"fps_max = 60\nfps_max_unfocused = 60\ncreative_mode = true\n" + args.conf.replace(";", "\n"))
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(str(self.runtime / "blockyos/bridge-0.sock"))
         self.listener.listen(1)
@@ -99,7 +100,7 @@ class Engine:
         if not games.exists():
             games.symlink_to(args.game.resolve())
         self.proc = sp.Popen(
-            ["nice", "-n", "5", args.engine, "--go", "--gameid", "blockyos", "--world", world,
+            [args.engine, "--go", "--gameid", "blockyos", "--world", world,
              "--config", self.work / "conf", "--logfile", self.log_path, "--info"],
             env=env, stdout=sp.DEVNULL, stderr=open(self.out / f"{name}.err", "w"))
         # No run may outlive its test, whatever goes wrong.
@@ -125,6 +126,8 @@ class Engine:
         self.listener.settimeout(timeout)
         self.conn, _ = self.listener.accept()
         self.conn.settimeout(20)
+        if self.send_buffer:
+            self.conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, self.send_buffer)
         self.closed = threading.Event()
         self.messages, self.taken, self.requests = [], 0, 0
         threading.Thread(target=self.read, args=(self.conn, self.closed, self.messages), daemon=True).start()
@@ -145,7 +148,9 @@ class Engine:
 
     def send(self, message, payload=b"", raw=None):
         header = raw if raw is not None else json.dumps(message, ensure_ascii=False).encode()
-        self.conn.sendall(struct.pack("<II", len(header), len(payload)) + header + payload)
+        self.conn.sendall(struct.pack("<II", len(header), len(payload)) + header)
+        if payload:
+            self.conn.sendall(payload)
 
     def expect(self, kind, timeout=8, **fields):
         """The next message of this type. Skips others, but never one before the last returned."""
@@ -287,6 +292,12 @@ def test_voice(e):
     # Yaw 0 looks along +z. Scout is under the crosshair but further away than Mason.
     e.stand([0, 0, 0])
     e.world("bots", list=[{"surface": SCOUT, "pos": [0, 0, 6]}, {"surface": MASON, "pos": [2, 0, 4]}])
+    # The client may still be loading the stage.
+    for _ in range(40):
+        time.sleep(.25)
+        e.key("v")
+        if e.expect("voice", state="stop")["surface"]:
+            break
     e.shot("bots")
 
     def hold(expected, what):
@@ -367,6 +378,20 @@ def test_forged(e):
     time.sleep(.3)
 
 
+def test_chest(e):
+    e.world("node", pos=[0, 1, 5], name="blockyos:chest")
+    time.sleep(.4)
+    e.right_click()
+    time.sleep(.6)
+    e.shot("chest")
+    e.taken = len(e.messages)
+    e.key("n")
+    e.key("esc")
+    e.world("node", pos=[0, 1, 5], name="air")
+    time.sleep(.4)
+    check(not e.messages[e.taken:], "a chest opens over the world and keeps the keys")
+
+
 def test_panel(e):
     e.right_click()
     focus = e.expect("focus")
@@ -402,6 +427,14 @@ def test_panel(e):
             damage={"x": e.width, "y": 0, "width": 50, "height": 40})
     _, _, at = pixels(e.shot("bad-damage"))
     check(at(left, top) == (40, 40, 40), "damage outside the frame means the whole frame")
+
+    # The same without sending the rest of the frame.
+    part = {"x": 300, "y": 200, "width": 31, "height": 7}
+    e.frame(SCOUT, e.width, e.height, solid(31, 7, (0, 200, 0)), damage=part)
+    _, _, at = pixels(e.shot("packed"))
+    inside = [at(left + x, top + y) for x, y in ((300, 200), (330, 206))]
+    outside = [at(left + x, top + y) for x, y in ((299, 200), (331, 206), (300, 199), (330, 207))]
+    check(inside == [(0, 200, 0)] * 2 and outside == [(40, 40, 40)] * 4, "a frame may carry only its damage")
 
     # Typing
     for text in ("h", "é", "日本", "👍🏽"):
@@ -548,6 +581,7 @@ def test_malformed(e):
     good = {"type": "frame", "surface": APP, "serial": 1, "width": 2, "height": 2, "stride": 8, "format": "xrgb8888"}
     bad = {
         "broken JSON": lambda: e.send(None, raw=b'{"type":'),
+        "JSON nested too deeply": lambda: e.send(None, raw=b'{"a":' * 5000 + b"1" + b"}" * 5000),
         "an empty header": lambda: e.conn.sendall(struct.pack("<II", 0, 0)),
         "a huge header": lambda: e.conn.sendall(struct.pack("<II", 1 << 20, 0)),
         "a huge payload": lambda: e.conn.sendall(struct.pack("<II", 20, 1 << 30)),
@@ -560,6 +594,8 @@ def test_malformed(e):
         "an unknown role": lambda: e.send({"type": "surface_created", "surface": 9, "role": "terminal"}),
         "a frame for no surface": lambda: e.send({**good, "surface": 9}, bytes(16)),
         "a short frame": lambda: e.send(good, bytes(12)),
+        "damage without a first frame": lambda: e.send(
+            {**good, "damage": {"x": 0, "y": 0, "width": 1, "height": 1}}, bytes(4)),
         "a frame that is too wide": lambda: e.send({**good, "width": 9000, "stride": 36000, "height": 1}, bytes(36000)),
         "world_state without rev": lambda: e.send({"type": "world_state"}),
         "17 bots": lambda: e.send({"type": "world_state", "rev": 1, "bots": [{}] * 17}),
@@ -604,8 +640,8 @@ def test_speed(e, seconds=8):
     e.confirm(SCOUT)
     e.frame(SCOUT, width, height, images[1])
     results = {}
-    for name, extra in (("no updates", None), ("full frames", {}),
-                        ("small damage", {"damage": {"x": 400, "y": 900, "width": 600, "height": 60}})):
+    damage = {"x": 400, "y": 400, "width": 800, "height": 400}
+    for name, extra in (("no updates", None), ("full frames", {}), ("800x400 damage", {"damage": damage})):
         path = e.out / f"{e.name}-frames.txt"
         e.do(f"frames {path}")
         sent, late = 0, []
@@ -615,7 +651,8 @@ def test_speed(e, seconds=8):
             time.sleep(max(0, due - time.monotonic()))
             if extra is not None:
                 before = time.monotonic()
-                e.frame(SCOUT, width, height, images[sent % 2], **extra)
+                data = images[sent % 2]
+                e.frame(SCOUT, width, height, data[:800 * 400 * 4] if extra else data, **extra)
                 late.append((time.monotonic() - before) * 1000)
             sent += 1
         e.do("frames")
@@ -642,6 +679,8 @@ def main():
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--normal", action="store_true", help="one pixel per point, as on an ordinary display")
     parser.add_argument("--limit", type=int, default=150, help="seconds before a run is killed")
+    parser.add_argument("--conf", default="", help="more client settings, separated by ;")
+    parser.add_argument("--send-buffer", type=int, help="bytes, if the host can set it")
     parser.add_argument("--only", choices=("speed", "legacy", "checks"))
     args = parser.parse_args()
     args.out = args.out.resolve()
@@ -656,6 +695,7 @@ def main():
             test_voice(e)
             test_keys(e)
             test_forged(e)
+            test_chest(e)
             test_panel(e)
             test_open(e)
             test_resize(e, args)

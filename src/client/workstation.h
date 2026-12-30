@@ -20,6 +20,7 @@ class InputHandler;
 class GenericCAO;
 class Client;
 class Bots;
+class BridgeReader;
 namespace Json { class Value; }
 
 // The code the bridge uses for a USB HID scancode, or zero.
@@ -221,7 +222,8 @@ private:
 	Clock::time_point deadline{};
 	std::vector<char> buffer;
 	size_t received = 0;
-	// Messages the host has not taken yet. Only used for bots.
+	// Only used for bots, with the messages the host has not taken yet.
+	std::unique_ptr<BridgeReader> reader;
 	std::string outbox;
 
 	void resetSurface(Station &station);
@@ -232,6 +234,7 @@ private:
 	bool sendMessage(const std::string &json);
 	bool flush();
 	bool receive();
+	bool receive(const char *header, size_t length, const char *payload, u32 size);
 	bool handle(const Json::Value &msg, const char *pixels, u32 size);
 	// Without a texture this only checks the frame.
 	bool upload(video::ITexture **texture, u32 surface, const Json::Value &msg,

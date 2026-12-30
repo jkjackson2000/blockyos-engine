@@ -42,7 +42,9 @@ void FpsControl::limit(IrrlichtDevice *device, f32 *dtime)
 	const float fps_limit = device->isWindowFocused()
 			? g_settings->getFloat("fps_max")
 			: g_settings->getFloat("fps_max_unfocused");
-	const u64 frametime_min = 1000000.0f / std::max(fps_limit, 1.0f);
+	const u64 frametime = 1000000.0f / std::max(fps_limit, 1.0f);
+	// Make up for the last sleep running long, or macOS turns 60 fps into 57.
+	const u64 frametime_min = frametime - std::min(overslept, frametime / 2);
 
 	u64 time = porting::getTimeUs();
 
@@ -67,6 +69,10 @@ void FpsControl::limit(IrrlichtDevice *device, f32 *dtime)
 	else
 		*dtime = 0;
 
+#ifdef __APPLE__
+	const s64 late = static_cast<s64>(time - last_time) - static_cast<s64>(frametime_min);
+	overslept = rangelim(late, 0, 2000);
+#endif
 	last_time = time;
 }
 
